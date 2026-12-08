@@ -4,7 +4,7 @@ Reusable Apple / macOS-inspired UI primitives and live customization preview.
 from __future__ import annotations
 
 import math
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, Signal
 from PySide6.QtGui import (
@@ -27,7 +27,13 @@ from PySide6.QtWidgets import (
 )
 
 from constellation.config.models import AppearanceSettings
-from constellation.ui.themes import draw_lyric_glyph, paint_app_badge, sparkle_star_path
+from constellation.ui.themes import (
+    contrast_text_color,
+    contrast_text_hex,
+    draw_lyric_glyph,
+    paint_app_badge,
+    sparkle_star_path,
+)
 
 
 class GlassShell(QWidget):
@@ -67,6 +73,7 @@ class SparkleIcon(QWidget):
     def __init__(self, size: int = 56, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setFixedSize(size, size)
+        self.setAccessibleName("Verci App Badge")
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -74,7 +81,7 @@ class SparkleIcon(QWidget):
 
 
 class SegmentedControl(QFrame):
-    """macOS-style pill segmented switcher."""
+    """macOS-style pill segmented switcher with Left/Right keyboard support."""
 
     index_changed = Signal(int)
 
@@ -82,6 +89,7 @@ class SegmentedControl(QFrame):
         super().__init__(parent)
         self.setObjectName("SegmentedShell")
         self._buttons: List[QPushButton] = []
+        self._current_index = 0
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(3, 3, 3, 3)
@@ -91,6 +99,7 @@ class SegmentedControl(QFrame):
             btn = QPushButton(label)
             btn.setObjectName("SegmentTab")
             btn.setCheckable(True)
+            btn.setAccessibleName(f"{label} tab")
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(lambda _checked=False, i=idx: self.set_current_index(i))
             layout.addWidget(btn)
@@ -98,11 +107,31 @@ class SegmentedControl(QFrame):
 
         self.set_current_index(0, emit=False)
 
+    def current_index(self) -> int:
+        return self._current_index
+
     def set_current_index(self, index: int, emit: bool = True) -> None:
+        if not self._buttons:
+            return
+        clamped = max(0, min(len(self._buttons) - 1, index))
+        self._current_index = clamped
         for i, btn in enumerate(self._buttons):
-            btn.setChecked(i == index)
+            btn.setChecked(i == clamped)
         if emit:
-            self.index_changed.emit(index)
+            self.index_changed.emit(clamped)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Right and self._buttons:
+            self.set_current_index((self._current_index + 1) % len(self._buttons))
+            self._buttons[self._current_index].setFocus()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Left and self._buttons:
+            self.set_current_index((self._current_index - 1) % len(self._buttons))
+            self._buttons[self._current_index].setFocus()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class ColorSwatchButton(QPushButton):
@@ -128,15 +157,17 @@ class ColorSwatchButton(QPushButton):
         self._sync_style()
 
     def _sync_style(self) -> None:
-        c = QColor(self._hex)
-        luminance = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
-        text_color = "#0b0e17" if luminance > 160 else "#f6f8ff"
-        self.setText(self._hex.upper())
+        text_color = contrast_text_hex(self._hex)
+        upper_hex = self._hex.upper()
+        self.setText(upper_hex)
+        self.setAccessibleName(f"{self._title}: {upper_hex}")
+        self.setToolTip(f"Choose {self._title} color ({upper_hex})")
         self.setStyleSheet(
             f"QPushButton {{ background: {self._hex}; color: {text_color}; "
-            f"border: 1px solid rgba(255, 255, 255, 90); border-radius: 9px; "
+            f"border: 1px solid rgba(255, 255, 255, 95); border-radius: 9px; "
             f'font: 600 11px "Segoe UI Variable", "Segoe UI"; padding: 4px 10px; }}'
             f"QPushButton:hover {{ border: 1.5px solid #ffffff; }}"
+            f"QPushButton:focus {{ border: 2px solid #74aeff; }}"
         )
 
     def _open_picker(self) -> None:
@@ -155,6 +186,7 @@ class MiniPreviewWidget(QWidget):
         self._settings = settings
         self._phase_ms = 0
         self.setFixedHeight(172)
+        self.setAccessibleName("Live Overlay Preview")
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -169,8 +201,25 @@ class MiniPreviewWidget(QWidget):
         elif not active and self._timer.isActive():
             self._timer.stop()
 
+    def _speed_factor(self) -> float:
+        speed = self._settings.starlight_speed
+        if speed == "relaxed":
+            return 0.78
+        if speed == "snappy":
+            return 1.32
+        return 1.0
+
+    def _font_scale_factor(self) -> float:
+        scale = self._settings.font_scale
+        if scale == "compact":
+            return 0.86
+        if scale == "large":
+            return 1.15
+        return 1.0
+
     def _tick(self) -> None:
-        self._phase_ms = (self._phase_ms + 33) % 4800
+        step = int(round(33 * self._speed_factor()))
+        self._phase_ms = (self._phase_ms + max(16, step)) % 4800
         self.update()
 
     def paintEvent(self, _event) -> None:
@@ -193,7 +242,6 @@ class MiniPreviewWidget(QWidget):
         t_sec = self._phase_ms / 1000.0
         glow_scale = self._settings.glow_intensity / 100.0
 
-        # For Album Art Float preview, draw a rich blurred-artwork gradient backdrop.
         if self._settings.animation_id == "album_kinetic":
             art_grad = QRadialGradient(QPointF(w * 0.35, h * 0.42), max(w, h) * 0.65)
             art_grad.setColorAt(0.0, QColor(c_primary.red(), c_primary.green(), c_primary.blue(), int(120 * bg_alpha / 255)))
@@ -201,11 +249,11 @@ class MiniPreviewWidget(QWidget):
             art_grad.setColorAt(1.0, QColor(10, 11, 18, bg_alpha))
             painter.fillRect(self.rect(), art_grad)
 
-        # Mini Beat Glow preview.
         if self._settings.border_mode != "off" and glow_scale > 0:
+            sweep_mult = 1.4 if self._settings.border_mode == "perimeter_sweep" else 1.0
             for col, speed, offset in (
-                (c_primary, 0.42, 0.0),
-                (c_secondary, -0.31, 2.2),
+                (c_primary, 0.42 * sweep_mult, 0.0),
+                (c_secondary, -0.31 * sweep_mult, 2.2),
             ):
                 ang = t_sec * speed + offset
                 px = w * 0.5 + math.cos(ang) * (w * 0.48)
@@ -222,7 +270,7 @@ class MiniPreviewWidget(QWidget):
                 grad.setColorAt(1.0, g_zero)
                 painter.fillRect(self.rect(), grad)
 
-            rim = QConicalGradient(QPointF(w * 0.5, h * 0.5), t_sec * 42.0)
+            rim = QConicalGradient(QPointF(w * 0.5, h * 0.5), t_sec * 42.0 * sweep_mult)
             r1 = QColor(c_primary)
             r1.setAlpha(int(230 * glow_scale))
             r2 = QColor(c_secondary)
@@ -237,16 +285,18 @@ class MiniPreviewWidget(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(QRectF(1.5, 1.5, w - 3, h - 3), 13.5, 13.5)
 
+        font_scale = self._font_scale_factor()
+
         if self._settings.animation_id in ("kinetic_stack", "album_kinetic"):
             frac = (self._phase_ms % 2400) / 2400.0
             if self._settings.animation_id == "album_kinetic":
                 rise = min(1.0, frac / 0.58)
                 ease = 1.0 - (1.0 - rise) ** 3
                 cy = h * (0.76 - 0.28 * ease)
-                sc = 0.70 + 0.34 * ease
+                sc = (0.70 + 0.34 * ease) * font_scale
             else:
                 cy = h * 0.50
-                sc = 1.0
+                sc = font_scale
 
             painter.save()
             painter.translate(w * 0.5, cy)
@@ -256,7 +306,6 @@ class MiniPreviewWidget(QWidget):
             f_hero = QFont("Segoe UI", 22, QFont.Black)
             f_pill = QFont("Segoe UI", 12, QFont.Bold)
 
-            # Row 1: "wait" + hourglass
             painter.save()
             painter.translate(0, -34)
             painter.rotate(-2.2)
@@ -266,12 +315,10 @@ class MiniPreviewWidget(QWidget):
             draw_lyric_glyph(painter, "hourglass", QPointF(24, 0), 14.0, c_star)
             painter.restore()
 
-            # Row 2: "another" hero
             painter.setFont(f_hero)
             painter.setPen(QColor(255, 246, 250))
             painter.drawText(QRectF(-140, -18, 280, 36), Qt.AlignCenter, "another")
 
-            # Row 3: tilted accent pill "minute" + clock
             painter.save()
             painter.translate(-8, 32)
             painter.rotate(-2.5)
@@ -279,14 +326,13 @@ class MiniPreviewWidget(QWidget):
             pill.addRoundedRect(QRectF(-44, -12, 88, 24), 5.0, 5.0)
             painter.fillPath(pill, c_star)
             painter.setFont(f_pill)
-            painter.setPen(QColor(255, 255, 255))
+            painter.setPen(contrast_text_color(c_star))
             painter.drawText(QRectF(-44, -12, 88, 24), Qt.AlignCenter, "minute")
             draw_lyric_glyph(painter, "clock", QPointF(58, 0), 15.0, c_star)
             painter.restore()
 
             painter.restore()
         else:
-            # Mini constellation ("Stay" -> "until" -> "the").
             pts = [
                 QPointF(w * 0.28, h * 0.45),
                 QPointF(w * 0.53, h * 0.28),
@@ -315,8 +361,8 @@ class MiniPreviewWidget(QWidget):
                 painter.setBrush(QColor(235, 245, 255, 235))
                 painter.drawPath(sparkle_star_path(p_end, 4.5, pinch=0.08))
 
-            small_font = QFont("Segoe UI", 8)
-            bold_font = QFont("Segoe UI", 12, QFont.Bold)
+            small_font = QFont("Segoe UI", max(7, int(round(8 * font_scale))))
+            bold_font = QFont("Segoe UI", max(10, int(round(12 * font_scale))), QFont.Bold)
 
             for i in range(active_idx + 1):
                 p = pts[i]

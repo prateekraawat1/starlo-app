@@ -1,0 +1,270 @@
+"""QSS stylesheet tokens and rules for the Frosted Nocturne Glass launcher."""
+from __future__ import annotations
+
+LAUNCHER_STYLESHEET = """
+QLabel {
+    color: #f5f7ff;
+    font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
+    background: transparent;
+}
+#TrafficClose {
+    background: #ff5f57;
+    border: 1px solid rgba(0, 0, 0, 45);
+    border-radius: 6px;
+}
+#TrafficClose:hover { background: #ff7a73; }
+#TrafficClose:focus { border: 1.5px solid #ffd2cf; }
+#TrafficMin {
+    background: #febc2e;
+    border: 1px solid rgba(0, 0, 0, 45);
+    border-radius: 6px;
+}
+#TrafficMin:hover { background: #ffd05c; }
+#TrafficMin:focus { border: 1.5px solid #fff0b8; }
+#SegmentedShell {
+    background: rgba(255, 255, 255, 14);
+    border: 1px solid rgba(255, 255, 255, 22);
+    border-radius: 10px;
+}
+#SegmentTab {
+    background: transparent;
+    border: 1.5px solid transparent;
+    border-radius: 7px;
+    color: rgba(220, 230, 252, 185);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 13px;
+}
+#SegmentTab:hover {
+    color: #ffffff;
+}
+#SegmentTab:checked {
+    background: rgba(255, 255, 255, 34);
+    color: #ffffff;
+}
+#SegmentTab:focus {
+    border: 1.5px solid #74aeff;
+}
+#StatusPill {
+    background: rgba(94, 158, 255, 38);
+    border: 1px solid rgba(118, 176, 255, 85);
+    border-radius: 10px;
+    color: #b4d2ff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 10px;
+}
+#StatusPill[connected="true"] {
+    background: rgba(48, 209, 88, 34);
+    border: 1px solid rgba(48, 209, 88, 95);
+    color: #7ef0a2;
+}
+#StatusPill[tone="error"] {
+    background: rgba(255, 69, 58, 34);
+    border: 1px solid rgba(255, 92, 82, 110);
+    color: #ffb2ad;
+}
+#HeroTitle {
+    font-size: 21px;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: -0.2px;
+}
+#HeroSubtitle {
+    font-size: 12.5px;
+    color: rgba(220, 230, 250, 205);
+    line-height: 1.35;
+}
+#MaterialCard {
+    background: rgba(255, 255, 255, 13);
+    border: 1px solid rgba(255, 255, 255, 24);
+    border-radius: 15px;
+}
+#CardTitle {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f8faff;
+}
+#CardSubtitle {
+    font-size: 11.5px;
+    color: rgba(208, 220, 246, 190);
+}
+#FieldLabel {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: rgba(222, 232, 250, 210);
+}
+#GlassInput {
+    background: rgba(10, 12, 20, 180);
+    border: 1px solid rgba(255, 255, 255, 30);
+    border-radius: 10px;
+    color: #f4f7ff;
+    font-size: 12.5px;
+    padding: 8px 11px;
+    selection-background-color: #2f7dff;
+}
+#GlassInput:focus {
+    border: 1.5px solid #5298ff;
+    background: rgba(12, 16, 28, 220);
+}
+#GlassCombo {
+    background: rgba(10, 12, 20, 180);
+    border: 1px solid rgba(255, 255, 255, 28);
+    border-radius: 9px;
+    color: #eef3ff;
+    font-size: 12px;
+    padding: 5px 10px;
+}
+#GlassCombo:focus {
+    border: 1.5px solid #5298ff;
+}
+#GlassCombo::drop-down { border: none; width: 18px; }
+#GlassCombo QAbstractItemView {
+    background: #171b29;
+    color: #eef3ff;
+    selection-background-color: #2c6ef2;
+    border: 1px solid rgba(255, 255, 255, 34);
+}
+#GlassSlider::groove:horizontal {
+    height: 5px;
+    background: rgba(255, 255, 255, 24);
+    border-radius: 2px;
+}
+#GlassSlider::sub-page:horizontal {
+    background: #3584ff;
+    border-radius: 2px;
+}
+#GlassSlider::handle:horizontal {
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
+    background: #f5f8ff;
+    border: 1px solid rgba(40, 108, 240, 180);
+}
+#GlassSlider::handle:horizontal:focus {
+    border: 2px solid #74aeff;
+    background: #ffffff;
+}
+#PresetChip {
+    background: rgba(255, 255, 255, 14);
+    border: 1px solid rgba(255, 255, 255, 24);
+    border-radius: 9px;
+    color: #e4ecff;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 7px 10px;
+    text-align: left;
+}
+#PresetChip:hover { background: rgba(255, 255, 255, 26); }
+#PresetChip:focus { border: 1.5px solid #74aeff; }
+#PresetChip:checked {
+    background: rgba(58, 134, 255, 78);
+    border: 1px solid rgba(115, 174, 255, 185);
+    color: #ffffff;
+}
+#InlinePillBtn, #GhostButton {
+    background: rgba(255, 255, 255, 18);
+    border: 1px solid rgba(255, 255, 255, 28);
+    border-radius: 9px;
+    color: #e4ecff;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 11px;
+}
+#InlinePillBtn:hover, #GhostButton:hover {
+    background: rgba(255, 255, 255, 30);
+}
+#InlinePillBtn:focus, #GhostButton:focus {
+    border: 1.5px solid #74aeff;
+}
+#InlinePillBtn:disabled, #GhostButton:disabled {
+    color: rgba(220, 230, 252, 110);
+}
+#LinkButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: #8cc0ff;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 6px;
+}
+#LinkButton:hover { color: #b8d8ff; }
+#LinkButton:focus { border: 1px solid #74aeff; }
+#LinkButton:disabled { color: rgba(140, 192, 255, 110); }
+#GlassCheck {
+    color: rgba(226, 234, 252, 225);
+    font-size: 11.5px;
+    spacing: 7px;
+}
+#GlassCheck::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 65);
+    background: rgba(10, 12, 20, 170);
+}
+#GlassCheck::indicator:checked {
+    background: #2f7dff;
+    border-color: #69a5ff;
+}
+#GlassCheck::indicator:focus {
+    border: 1.5px solid #8fc1ff;
+}
+#FeedbackBanner {
+    background: rgba(88, 148, 255, 28);
+    border: 1px solid rgba(112, 168, 255, 72);
+    border-radius: 11px;
+    color: #d6e7ff;
+    font-size: 12px;
+    padding: 9px 12px;
+}
+#FeedbackBanner[tone="success"] {
+    background: rgba(48, 209, 88, 26);
+    border-color: rgba(48, 209, 88, 88);
+    color: #a4f7bc;
+}
+#FeedbackBanner[tone="error"] {
+    background: rgba(255, 69, 58, 30);
+    border-color: rgba(255, 92, 82, 95);
+    color: #ffb8b3;
+}
+#SecondaryButton {
+    background: rgba(255, 255, 255, 18);
+    border: 1px solid rgba(255, 255, 255, 32);
+    border-radius: 12px;
+    color: #eef3ff;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 0 15px;
+}
+#SecondaryButton:hover { background: rgba(255, 255, 255, 30); }
+#SecondaryButton:focus { border: 1.5px solid #74aeff; }
+#SecondaryButton:disabled { color: rgba(230, 238, 255, 120); }
+#PrimaryButton {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #3d8dff, stop:1 #1a5cff);
+    border: 1px solid rgba(135, 188, 255, 115);
+    border-radius: 12px;
+    color: #ffffff;
+    font-size: 13.5px;
+    font-weight: 700;
+    padding: 0 18px;
+}
+#PrimaryButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #529aff, stop:1 #286aff);
+}
+#PrimaryButton:focus {
+    border: 1.5px solid #b3d4ff;
+}
+#PrimaryButton:disabled {
+    background: rgba(48, 108, 225, 115);
+    color: rgba(255, 255, 255, 175);
+}
+#FooterHint {
+    font-size: 11px;
+    color: rgba(205, 218, 244, 195);
+}
+"""

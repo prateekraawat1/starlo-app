@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Dict, Optional
 
 from PySide6.QtCore import Qt, QPoint, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -31,8 +31,10 @@ from constellation.config.models import (
     DEFAULT_REDIRECT_URI,
     AppearanceSettings,
     SpotifyCredentials,
+    validate_redirect_uri,
 )
 from constellation.services.spotify_service import ConnectionVerifyWorker, SpotifyClient
+from constellation.ui.styles import LAUNCHER_STYLESHEET
 from constellation.ui.themes import (
     ANIMATION_BY_ID,
     ANIMATION_OPTIONS,
@@ -41,6 +43,7 @@ from constellation.ui.themes import (
     STARLIGHT_SPEEDS,
     THEME_BY_ID,
     THEME_PRESETS,
+    ThemePreset,
     build_app_icon,
 )
 from constellation.ui.widgets import (
@@ -59,6 +62,21 @@ def _time_greeting() -> str:
     if hour < 18:
         return "Good afternoon"
     return "Good evening"
+
+
+def _preset_dot_icon(preset: ThemePreset) -> QIcon:
+    """Render a crisp dual-tone theme swatch dot for preset chips."""
+    pix = QPixmap(12, 12)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(preset.border_primary))
+    painter.drawEllipse(1, 1, 10, 10)
+    painter.setBrush(QColor(preset.star_color))
+    painter.drawEllipse(4, 4, 4, 4)
+    painter.end()
+    return QIcon(pix)
 
 
 class LauncherWindow(QWidget):
@@ -83,6 +101,7 @@ class LauncherWindow(QWidget):
         self._cache_path = cache_path
         self._drag_offset: Optional[QPoint] = None
         self._verify_worker: Optional[ConnectionVerifyWorker] = None
+        self._pending_verify_creds: Optional[SpotifyCredentials] = None
         self._launch_after_verify = False
         self._overlay_running = False
         self._syncing_controls = False
@@ -107,7 +126,7 @@ class LauncherWindow(QWidget):
         outer.addWidget(self.shell)
 
         self._build_ui()
-        self._apply_styles()
+        self.setStyleSheet(LAUNCHER_STYLESHEET)
         self._populate_credentials(initial_creds)
         self._populate_settings(initial_settings)
         self.adjustSize()
@@ -127,20 +146,23 @@ class LauncherWindow(QWidget):
         root.setContentsMargins(28, 22, 28, 26)
         root.setSpacing(18)
 
-        # Top macOS-style bar: traffic dots + segmented tabs + status pill.
         topbar = QHBoxLayout()
         topbar.setSpacing(9)
 
         self.close_dot = QPushButton("")
         self.close_dot.setObjectName("TrafficClose")
         self.close_dot.setFixedSize(13, 13)
+        self.close_dot.setCursor(Qt.PointingHandCursor)
         self.close_dot.setToolTip("Quit Verci")
+        self.close_dot.setAccessibleName("Quit Verci")
         self.close_dot.clicked.connect(self._on_close_dot_clicked)
 
         self.min_dot = QPushButton("")
         self.min_dot.setObjectName("TrafficMin")
         self.min_dot.setFixedSize(13, 13)
+        self.min_dot.setCursor(Qt.PointingHandCursor)
         self.min_dot.setToolTip("Minimize")
+        self.min_dot.setAccessibleName("Minimize Verci")
         self.min_dot.clicked.connect(self.showMinimized)
 
         topbar.addWidget(self.close_dot)
@@ -154,16 +176,15 @@ class LauncherWindow(QWidget):
 
         self.status_pill = QLabel("Setup Required")
         self.status_pill.setObjectName("StatusPill")
+        self.status_pill.setAccessibleName("Connection status")
         topbar.addWidget(self.status_pill)
         root.addLayout(topbar)
 
-        # Stacked content pages (size-to-current-page so collapsed Connection has no blank void).
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_connection_page())
         self.stack.addWidget(self._build_customize_page())
         root.addWidget(self.stack)
 
-        # Persistent bottom action bar.
         actions = QHBoxLayout()
         actions.setSpacing(12)
 
@@ -197,7 +218,6 @@ class LauncherWindow(QWidget):
         layout.setContentsMargins(0, 4, 0, 2)
         layout.setSpacing(18)
 
-        # Hero greeting.
         hero = QHBoxLayout()
         hero.setSpacing(16)
         self.icon_badge = SparkleIcon(64)
@@ -221,7 +241,6 @@ class LauncherWindow(QWidget):
         hero.addLayout(hero_text, 1)
         layout.addLayout(hero)
 
-        # Material card: Spotify credentials.
         self.conn_card = QFrame()
         self.conn_card.setObjectName("MaterialCard")
         card = QVBoxLayout(self.conn_card)
@@ -255,7 +274,9 @@ class LauncherWindow(QWidget):
         cid_lbl.setObjectName("FieldLabel")
         self.client_id_input = QLineEdit()
         self.client_id_input.setObjectName("GlassInput")
+        self.client_id_input.setAccessibleName("Spotify Client ID")
         self.client_id_input.setPlaceholderText("Paste your Spotify Client ID")
+        self.client_id_input.returnPressed.connect(self._on_launch_clicked)
         form.addWidget(cid_lbl)
         form.addWidget(self.client_id_input)
 
@@ -265,12 +286,16 @@ class LauncherWindow(QWidget):
         sec_row.setSpacing(8)
         self.client_secret_input = QLineEdit()
         self.client_secret_input.setObjectName("GlassInput")
+        self.client_secret_input.setAccessibleName("Spotify Client Secret")
         self.client_secret_input.setEchoMode(QLineEdit.Password)
         self.client_secret_input.setPlaceholderText("Paste your Spotify Client Secret")
+        self.client_secret_input.returnPressed.connect(self._on_launch_clicked)
 
         self.reveal_secret_btn = QPushButton("Show")
         self.reveal_secret_btn.setObjectName("InlinePillBtn")
         self.reveal_secret_btn.setCheckable(True)
+        self.reveal_secret_btn.setAccessibleName("Toggle Client Secret visibility")
+        self.reveal_secret_btn.setToolTip("Show or hide Client Secret")
         self.reveal_secret_btn.setCursor(Qt.PointingHandCursor)
         self.reveal_secret_btn.toggled.connect(self._on_toggle_secret)
         sec_row.addWidget(self.client_secret_input, 1)
@@ -284,10 +309,14 @@ class LauncherWindow(QWidget):
         uri_row.setSpacing(8)
         self.redirect_uri_input = QLineEdit()
         self.redirect_uri_input.setObjectName("GlassInput")
+        self.redirect_uri_input.setAccessibleName("Spotify Redirect URI")
         self.redirect_uri_input.setPlaceholderText(DEFAULT_REDIRECT_URI)
+        self.redirect_uri_input.returnPressed.connect(self._on_launch_clicked)
 
         self.copy_uri_btn = QPushButton("Copy")
         self.copy_uri_btn.setObjectName("InlinePillBtn")
+        self.copy_uri_btn.setAccessibleName("Copy Redirect URI")
+        self.copy_uri_btn.setToolTip("Copy Redirect URI to clipboard")
         self.copy_uri_btn.setCursor(Qt.PointingHandCursor)
         self.copy_uri_btn.clicked.connect(self._copy_redirect_uri)
         uri_row.addWidget(self.redirect_uri_input, 1)
@@ -296,20 +325,25 @@ class LauncherWindow(QWidget):
         form.addLayout(uri_row)
 
         opts = QHBoxLayout()
-        self.remember_checkbox = QCheckBox("Save my Spotify details on this PC")
+        self.remember_checkbox = QCheckBox("Remember credentials on this PC")
         self.remember_checkbox.setObjectName("GlassCheck")
+        self.remember_checkbox.setToolTip(
+            "Encrypts and saves your Spotify credentials in your Windows user profile"
+        )
         self.remember_checkbox.setChecked(True)
         opts.addWidget(self.remember_checkbox)
         opts.addStretch()
 
         self.reset_auth_btn = QPushButton("Reset Sign-In")
         self.reset_auth_btn.setObjectName("LinkButton")
+        self.reset_auth_btn.setToolTip("Clear cached Spotify OAuth token")
         self.reset_auth_btn.setCursor(Qt.PointingHandCursor)
         self.reset_auth_btn.clicked.connect(self._on_reset_cache)
         opts.addWidget(self.reset_auth_btn)
 
         dash_btn = QPushButton("Spotify Dashboard ↗")
         dash_btn.setObjectName("LinkButton")
+        dash_btn.setToolTip("Open Spotify Developer Dashboard in your browser")
         dash_btn.setCursor(Qt.PointingHandCursor)
         dash_btn.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl("https://developer.spotify.com/dashboard"))
@@ -320,7 +354,6 @@ class LauncherWindow(QWidget):
         card.addWidget(self.form_container)
         layout.addWidget(self.conn_card)
 
-        # Active Style & Live Switching quick card (keeps Connection page balanced & informative).
         style_card = QFrame()
         style_card.setObjectName("MaterialCard")
         style_row = QHBoxLayout(style_card)
@@ -359,11 +392,9 @@ class LauncherWindow(QWidget):
         layout.setContentsMargins(0, 4, 0, 2)
         layout.setSpacing(16)
 
-        # Live miniature preview.
         self.preview_widget = MiniPreviewWidget(self._settings)
         layout.addWidget(self.preview_widget)
 
-        # Theme Presets card.
         preset_card = QFrame()
         preset_card.setObjectName("MaterialCard")
         preset_layout = QVBoxLayout(preset_card)
@@ -383,32 +414,36 @@ class LauncherWindow(QWidget):
         preset_hdr.addWidget(reset_theme_btn)
         preset_layout.addLayout(preset_hdr)
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(6)
-        for preset in THEME_PRESETS:
+        preset_grid = QGridLayout()
+        preset_grid.setHorizontalSpacing(8)
+        preset_grid.setVerticalSpacing(8)
+        for idx, preset in enumerate(THEME_PRESETS):
             btn = QPushButton(preset.name)
             btn.setObjectName("PresetChip")
+            btn.setIcon(_preset_dot_icon(preset))
             btn.setCheckable(True)
+            btn.setAccessibleName(f"{preset.name} theme preset")
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(
                 lambda _checked=False, pid=preset.id: self._apply_preset(pid)
             )
-            preset_row.addWidget(btn)
+            preset_grid.addWidget(btn, idx // 3, idx % 3)
             self._preset_buttons[preset.id] = btn
-        preset_layout.addLayout(preset_row)
+        preset_layout.addLayout(preset_grid)
         layout.addWidget(preset_card)
 
-        # Custom Colors card.
         color_card = QFrame()
         color_card.setObjectName("MaterialCard")
         color_grid = QGridLayout(color_card)
         color_grid.setContentsMargins(20, 15, 20, 15)
         color_grid.setHorizontalSpacing(18)
         color_grid.setVerticalSpacing(11)
+        color_grid.setColumnStretch(1, 1)
+        color_grid.setColumnStretch(3, 1)
 
         self.border_a_swatch = ColorSwatchButton(self._settings.border_primary_hex, "Border Hue A")
         self.border_b_swatch = ColorSwatchButton(self._settings.border_secondary_hex, "Border Hue B")
-        self.star_swatch = ColorSwatchButton(self._settings.star_color_hex, "Constellation Stars")
+        self.star_swatch = ColorSwatchButton(self._settings.star_color_hex, "Star & Word Glow")
         self.line_swatch = ColorSwatchButton(self._settings.line_color_hex, "Constellation Lines")
 
         for swatch in (self.border_a_swatch, self.border_b_swatch, self.star_swatch, self.line_swatch):
@@ -427,41 +462,21 @@ class LauncherWindow(QWidget):
             color_grid.addWidget(widget, row, col + 1)
         layout.addWidget(color_card)
 
-        # Animation & Display controls card.
         anim_card = QFrame()
         anim_card.setObjectName("MaterialCard")
         anim_grid = QGridLayout(anim_card)
         anim_grid.setContentsMargins(20, 15, 20, 15)
         anim_grid.setHorizontalSpacing(16)
         anim_grid.setVerticalSpacing(12)
+        anim_grid.setColumnStretch(1, 1)
+        anim_grid.setColumnStretch(3, 1)
 
-        self.anim_combo = QComboBox()
-        self.anim_combo.setObjectName("GlassCombo")
-        self.anim_combo.setMinimumWidth(156)
-        for opt in ANIMATION_OPTIONS:
-            self.anim_combo.addItem(opt.name, opt.id)
-        self.anim_combo.currentIndexChanged.connect(self._on_customization_modified)
-
-        self.border_mode_combo = QComboBox()
-        self.border_mode_combo.setObjectName("GlassCombo")
-        self.border_mode_combo.setMinimumWidth(148)
-        for mode_id, mode_label in BORDER_MODES:
-            self.border_mode_combo.addItem(mode_label, mode_id)
-        self.border_mode_combo.currentIndexChanged.connect(self._on_customization_modified)
-
-        self.speed_combo = QComboBox()
-        self.speed_combo.setObjectName("GlassCombo")
-        self.speed_combo.setMinimumWidth(156)
-        for speed_id, speed_label in STARLIGHT_SPEEDS:
-            self.speed_combo.addItem(speed_label, speed_id)
-        self.speed_combo.currentIndexChanged.connect(self._on_customization_modified)
-
-        self.scale_combo = QComboBox()
-        self.scale_combo.setObjectName("GlassCombo")
-        self.scale_combo.setMinimumWidth(148)
-        for scale_id, scale_label in FONT_SCALES:
-            self.scale_combo.addItem(scale_label, scale_id)
-        self.scale_combo.currentIndexChanged.connect(self._on_customization_modified)
+        self.anim_combo = self._make_combo(
+            [(opt.id, opt.name) for opt in ANIMATION_OPTIONS], "Lyric Animation", 156
+        )
+        self.border_mode_combo = self._make_combo(BORDER_MODES, "Border Hue Style", 148)
+        self.speed_combo = self._make_combo(STARLIGHT_SPEEDS, "Starlight Speed", 156)
+        self.scale_combo = self._make_combo(FONT_SCALES, "Lyric Size", 148)
 
         for r, (l_txt, combo, r_txt, combo2) in enumerate((
             ("Lyric Animation", self.anim_combo, "Border Hue Style", self.border_mode_combo),
@@ -478,17 +493,25 @@ class LauncherWindow(QWidget):
 
         self.glow_slider = QSlider(Qt.Horizontal)
         self.glow_slider.setObjectName("GlassSlider")
+        self.glow_slider.setAccessibleName("Glow Intensity")
+        self.glow_slider.setToolTip("Adjust Beat Glow border intensity (20% to 100%)")
         self.glow_slider.setRange(20, 100)
         self.glow_slider.valueChanged.connect(self._on_customization_modified)
         self.glow_val_lbl = QLabel("85%")
         self.glow_val_lbl.setObjectName("CardSubtitle")
+        self.glow_val_lbl.setMinimumWidth(36)
+        self.glow_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setObjectName("GlassSlider")
+        self.opacity_slider.setAccessibleName("Backdrop Opacity")
+        self.opacity_slider.setToolTip("Adjust overlay backdrop opacity (35% to 100%)")
         self.opacity_slider.setRange(35, 100)
         self.opacity_slider.valueChanged.connect(self._on_customization_modified)
         self.opacity_val_lbl = QLabel("94%")
         self.opacity_val_lbl.setObjectName("CardSubtitle")
+        self.opacity_val_lbl.setMinimumWidth(36)
+        self.opacity_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
         g_lbl = QLabel("Glow Intensity")
         g_lbl.setObjectName("FieldLabel")
@@ -509,238 +532,16 @@ class LauncherWindow(QWidget):
         layout.addWidget(anim_card)
         return page
 
-    def _apply_styles(self) -> None:
-        self.setStyleSheet(
-            """
-            QLabel {
-                color: #f5f7ff;
-                font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
-                background: transparent;
-            }
-            #TrafficClose {
-                background: #ff5f57;
-                border: 1px solid rgba(0, 0, 0, 45);
-                border-radius: 6px;
-            }
-            #TrafficClose:hover { background: #ff7a73; }
-            #TrafficMin {
-                background: #febc2e;
-                border: 1px solid rgba(0, 0, 0, 45);
-                border-radius: 6px;
-            }
-            #TrafficMin:hover { background: #ffd05c; }
-            #SegmentedShell {
-                background: rgba(255, 255, 255, 14);
-                border: 1px solid rgba(255, 255, 255, 22);
-                border-radius: 10px;
-            }
-            #SegmentTab {
-                background: transparent;
-                border: none;
-                border-radius: 7px;
-                color: rgba(220, 230, 252, 165);
-                font-size: 12px;
-                font-weight: 600;
-                padding: 4px 13px;
-            }
-            #SegmentTab:checked {
-                background: rgba(255, 255, 255, 34);
-                color: #ffffff;
-            }
-            #StatusPill {
-                background: rgba(94, 158, 255, 38);
-                border: 1px solid rgba(118, 176, 255, 85);
-                border-radius: 10px;
-                color: #9ec5ff;
-                font-size: 11px;
-                font-weight: 600;
-                padding: 3px 10px;
-            }
-            #StatusPill[connected="true"] {
-                background: rgba(48, 209, 88, 34);
-                border: 1px solid rgba(48, 209, 88, 95);
-                color: #6ee794;
-            }
-            #HeroTitle {
-                font-size: 21px;
-                font-weight: 700;
-                color: #ffffff;
-                letter-spacing: -0.2px;
-            }
-            #HeroSubtitle {
-                font-size: 12.5px;
-                color: rgba(214, 224, 248, 178);
-                line-height: 1.35;
-            }
-            #MaterialCard {
-                background: rgba(255, 255, 255, 13);
-                border: 1px solid rgba(255, 255, 255, 24);
-                border-radius: 15px;
-            }
-            #CardTitle {
-                font-size: 13.5px;
-                font-weight: 600;
-                color: #f8faff;
-            }
-            #CardSubtitle {
-                font-size: 11.5px;
-                color: rgba(200, 214, 242, 165);
-            }
-            #FieldLabel {
-                font-size: 11.5px;
-                font-weight: 600;
-                color: rgba(218, 228, 248, 195);
-            }
-            #GlassInput {
-                background: rgba(10, 12, 20, 180);
-                border: 1px solid rgba(255, 255, 255, 30);
-                border-radius: 10px;
-                color: #f4f7ff;
-                font-size: 12.5px;
-                padding: 8px 11px;
-                selection-background-color: #2f7dff;
-            }
-            #GlassInput:focus {
-                border: 1.5px solid #5298ff;
-                background: rgba(12, 16, 28, 220);
-            }
-            #GlassCombo {
-                background: rgba(10, 12, 20, 180);
-                border: 1px solid rgba(255, 255, 255, 28);
-                border-radius: 9px;
-                color: #eef3ff;
-                font-size: 12px;
-                padding: 5px 10px;
-            }
-            #GlassCombo::drop-down { border: none; width: 18px; }
-            #GlassCombo QAbstractItemView {
-                background: #171b29;
-                color: #eef3ff;
-                selection-background-color: #2c6ef2;
-                border: 1px solid rgba(255, 255, 255, 34);
-            }
-            #GlassSlider::groove:horizontal {
-                height: 5px;
-                background: rgba(255, 255, 255, 24);
-                border-radius: 2px;
-            }
-            #GlassSlider::sub-page:horizontal {
-                background: #3584ff;
-                border-radius: 2px;
-            }
-            #GlassSlider::handle:horizontal {
-                width: 14px;
-                height: 14px;
-                margin: -5px 0;
-                border-radius: 7px;
-                background: #f5f8ff;
-                border: 1px solid rgba(40, 108, 240, 180);
-            }
-            #PresetChip {
-                background: rgba(255, 255, 255, 14);
-                border: 1px solid rgba(255, 255, 255, 24);
-                border-radius: 9px;
-                color: #dce7ff;
-                font-size: 11px;
-                font-weight: 600;
-                padding: 6px 8px;
-            }
-            #PresetChip:hover { background: rgba(255, 255, 255, 26); }
-            #PresetChip:checked {
-                background: rgba(58, 134, 255, 78);
-                border: 1px solid rgba(115, 174, 255, 180);
-                color: #ffffff;
-            }
-            #InlinePillBtn, #GhostButton {
-                background: rgba(255, 255, 255, 18);
-                border: 1px solid rgba(255, 255, 255, 28);
-                border-radius: 9px;
-                color: #dce7ff;
-                font-size: 11.5px;
-                font-weight: 600;
-                padding: 6px 11px;
-            }
-            #InlinePillBtn:hover, #GhostButton:hover {
-                background: rgba(255, 255, 255, 30);
-            }
-            #LinkButton {
-                background: transparent;
-                border: none;
-                color: #7ab3ff;
-                font-size: 11.5px;
-                font-weight: 600;
-                padding: 2px 4px;
-            }
-            #LinkButton:hover { color: #a8ceff; }
-            #GlassCheck {
-                color: rgba(226, 234, 252, 215);
-                font-size: 11.5px;
-                spacing: 7px;
-            }
-            #GlassCheck::indicator {
-                width: 15px;
-                height: 15px;
-                border-radius: 5px;
-                border: 1px solid rgba(255, 255, 255, 55);
-                background: rgba(10, 12, 20, 170);
-            }
-            #GlassCheck::indicator:checked {
-                background: #2f7dff;
-                border-color: #69a5ff;
-            }
-            #FeedbackBanner {
-                background: rgba(88, 148, 255, 28);
-                border: 1px solid rgba(112, 168, 255, 72);
-                border-radius: 11px;
-                color: #c9e0ff;
-                font-size: 12px;
-                padding: 9px 12px;
-            }
-            #FeedbackBanner[tone="success"] {
-                background: rgba(48, 209, 88, 26);
-                border-color: rgba(48, 209, 88, 88);
-                color: #98f5b3;
-            }
-            #FeedbackBanner[tone="error"] {
-                background: rgba(255, 69, 58, 30);
-                border-color: rgba(255, 92, 82, 95);
-                color: #ffb2ad;
-            }
-            #SecondaryButton {
-                background: rgba(255, 255, 255, 16);
-                border: 1px solid rgba(255, 255, 255, 30);
-                border-radius: 12px;
-                color: #eef3ff;
-                font-size: 13px;
-                font-weight: 600;
-                padding: 0 15px;
-            }
-            #SecondaryButton:hover { background: rgba(255, 255, 255, 28); }
-            #SecondaryButton:disabled { color: rgba(255, 255, 255, 95); }
-            #PrimaryButton {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #3d8dff, stop:1 #1a5cff);
-                border: 1px solid rgba(135, 188, 255, 115);
-                border-radius: 12px;
-                color: #ffffff;
-                font-size: 13.5px;
-                font-weight: 700;
-                padding: 0 18px;
-            }
-            #PrimaryButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #529aff, stop:1 #286aff);
-            }
-            #PrimaryButton:disabled {
-                background: rgba(48, 108, 225, 90);
-                color: rgba(255, 255, 255, 140);
-            }
-            #FooterHint {
-                font-size: 11px;
-                color: rgba(188, 202, 232, 130);
-            }
-            """
-        )
+    def _make_combo(self, items, accessible_name: str, min_width: int) -> QComboBox:
+        combo = QComboBox()
+        combo.setObjectName("GlassCombo")
+        combo.setAccessibleName(accessible_name)
+        combo.setCursor(Qt.PointingHandCursor)
+        combo.setMinimumWidth(min_width)
+        for item_id, label in items:
+            combo.addItem(label, item_id)
+        combo.currentIndexChanged.connect(self._on_customization_modified)
+        return combo
 
     def _populate_credentials(self, creds: SpotifyCredentials) -> None:
         self.client_id_input.setText(creds.client_id)
@@ -753,22 +554,18 @@ class LauncherWindow(QWidget):
             self.greeting_label.setText(f"{greeting}, welcome back")
             self.conn_summary.setText(
                 f"Saved credentials · Client ID {creds.masked_client_id()}"
+                if creds.remember_credentials
+                else f"Active session · Client ID {creds.masked_client_id()}"
             )
             self.form_container.hide()
             self.toggle_edit_btn.setText("Edit Details")
             self.toggle_edit_btn.show()
             self.launch_btn.setText("Launch Verci Overlay")
 
-            client = SpotifyClient(
-                creds.client_id,
-                creds.client_secret,
-                redirect_uri=creds.redirect_uri,
-                cache_path=self._cache_path,
-            )
-            if client.has_cached_token():
+            if SpotifyClient.has_cached_token_file(self._cache_path):
                 self._set_status_pill("Spotify Linked", connected=True)
             else:
-                self._set_status_pill("Credentials Saved", connected=True)
+                self._set_status_pill("Credentials Ready", connected=True)
         else:
             self.greeting_label.setText(f"{greeting}, welcome")
             self.conn_summary.setText("Enter your Spotify Developer details to get started")
@@ -827,12 +624,14 @@ class LauncherWindow(QWidget):
             self.test_btn.setText("Stop Overlay")
             self.launch_btn.setText("Back to Overlay")
             self.close_dot.setToolTip("Hide to Overlay")
+            self.close_dot.setAccessibleName("Hide to Overlay")
         else:
             self.test_btn.setText("Test Connection")
             self.launch_btn.setText(
                 "Launch Verci Overlay" if self._creds.is_complete else "Save && Launch Overlay"
             )
             self.close_dot.setToolTip("Quit Verci")
+            self.close_dot.setAccessibleName("Quit Verci")
 
     def _sync_stack_height(self) -> None:
         current_idx = self.stack.currentIndex()
@@ -919,9 +718,10 @@ class LauncherWindow(QWidget):
     def set_now_playing_status(self, text: str) -> None:
         self.now_playing_label.setText(text)
 
-    def _set_status_pill(self, text: str, connected: bool) -> None:
+    def _set_status_pill(self, text: str, connected: bool, tone: str = "neutral") -> None:
         self.status_pill.setText(text)
         self.status_pill.setProperty("connected", "true" if connected else "false")
+        self.status_pill.setProperty("tone", tone)
         self.status_pill.style().unpolish(self.status_pill)
         self.status_pill.style().polish(self.status_pill)
 
@@ -953,7 +753,10 @@ class LauncherWindow(QWidget):
 
     def _on_reset_cache(self) -> None:
         self.clear_cache_requested.emit()
-        self._set_status_pill("Credentials Saved", connected=True)
+        if self.client_id_input.text().strip() and self.client_secret_input.text().strip():
+            self._set_status_pill("Sign-In Cleared", connected=False)
+        else:
+            self._set_status_pill("Setup Required", connected=False)
         self._show_feedback(
             "Cached Spotify sign-in cleared. Click Test Connection or Launch to sign in again.",
             tone="info",
@@ -975,14 +778,13 @@ class LauncherWindow(QWidget):
             )
             return None
 
-        if not (uri.startswith("http://") or uri.startswith("https://")):
+        ok, err_msg = validate_redirect_uri(uri)
+        if not ok:
             self.tabs.set_current_index(0)
             if not self.form_container.isVisible():
                 self.form_container.show()
                 self.toggle_edit_btn.setText("Hide Details")
-            self._show_feedback(
-                "Redirect URI must start with http:// or https://", tone="error"
-            )
+            self._show_feedback(err_msg, tone="error")
             return None
 
         return SpotifyCredentials(
@@ -996,18 +798,25 @@ class LauncherWindow(QWidget):
         if self._verify_worker and self._verify_worker.isRunning():
             return
         self._launch_after_verify = launch_after
+        self._pending_verify_creds = creds
         self.test_btn.setEnabled(False)
         self.launch_btn.setEnabled(False)
         self.tabs.set_current_index(0)
         self._show_feedback(
-            "Checking Spotify authorization (a browser window may open on first sign-in)...",
+            "Checking Spotify authorization (a browser window may open on first sign-in)…",
             tone="info",
         )
-        self._verify_worker = ConnectionVerifyWorker(creds, self._cache_path)
-        self._verify_worker.finished_check.connect(
-            lambda ok, msg: self._on_verify_finished(ok, msg, creds)
-        )
-        self._verify_worker.start()
+        worker = ConnectionVerifyWorker(creds, self._cache_path)
+        worker.finished_check.connect(self._on_verify_worker_done)
+        worker.finished.connect(worker.deleteLater)
+        self._verify_worker = worker
+        worker.start()
+
+    def _on_verify_worker_done(self, ok: bool, message: str) -> None:
+        creds = self._pending_verify_creds or self._creds
+        self._pending_verify_creds = None
+        self._verify_worker = None
+        self._on_verify_finished(ok, message, creds)
 
     def _on_verify_finished(
         self, ok: bool, message: str, creds: SpotifyCredentials
@@ -1020,13 +829,15 @@ class LauncherWindow(QWidget):
             self._show_feedback(message, tone="success")
             self.conn_summary.setText(
                 f"Saved credentials · Client ID {creds.masked_client_id()}"
+                if creds.remember_credentials
+                else f"Active session · Client ID {creds.masked_client_id()}"
             )
             if self._launch_after_verify:
                 self._launch_after_verify = False
                 self.launch_requested.emit(creds, self._settings)
         else:
             self._launch_after_verify = False
-            self._set_status_pill("Connection Issue", connected=False)
+            self._set_status_pill("Connection Issue", connected=False, tone="error")
             self._show_feedback(message, tone="error")
 
     def shutdown_workers(self) -> None:
@@ -1036,6 +847,7 @@ class LauncherWindow(QWidget):
             if not worker.wait(1500):
                 worker.terminate()
                 worker.wait(500)
+            self._verify_worker = None
 
     def _on_close_dot_clicked(self) -> None:
         if self._overlay_running:
@@ -1059,16 +871,20 @@ class LauncherWindow(QWidget):
         creds = self._collect_validated_creds()
         if creds is None:
             return
-        client = SpotifyClient(
-            creds.client_id,
-            creds.client_secret,
-            redirect_uri=creds.redirect_uri,
-            cache_path=self._cache_path,
-        )
-        if client.has_cached_token():
+        if SpotifyClient.has_cached_token_file(self._cache_path):
             self.launch_requested.emit(creds, self._settings)
         else:
             self._run_verification(creds, launch_after=True)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Escape:
+            if self._overlay_running:
+                self.hide_to_overlay_requested.emit()
+            else:
+                self.showMinimized()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

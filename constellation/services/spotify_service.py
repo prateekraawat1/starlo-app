@@ -16,6 +16,7 @@ import requests
 import spotipy
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
+from spotipy.cache_handler import CacheFileHandler
 from spotipy.oauth2 import SpotifyOAuth
 
 from constellation.config.models import DEFAULT_REDIRECT_URI, SpotifyCredentials
@@ -109,12 +110,13 @@ class SpotifyClient:
         cache_path: str = ".spotify_cache",
     ):
         self._secret = client_secret
+        self._cache_handler = CacheFileHandler(cache_path=cache_path)
         self._auth = SpotifyOAuth(
             client_id=client_id,
             client_secret=client_secret,
             redirect_uri=redirect_uri,
             scope=SCOPES,
-            cache_path=cache_path,
+            cache_handler=self._cache_handler,
         )
         self._sp = spotipy.Spotify(auth_manager=self._auth, requests_timeout=6)
 
@@ -132,7 +134,8 @@ class SpotifyClient:
 
     def has_cached_token(self) -> bool:
         try:
-            return self._auth.get_cached_token() is not None
+            token_info = self._cache_handler.get_cached_token()
+            return self._auth.validate_token(token_info) is not None
         except Exception:
             return False
 
