@@ -9,6 +9,7 @@ settings.json
 # Editor and local agent tooling
 .vscode/
 .agents/
+.codex/
 skills-lock.json
 
 # Graphify machine-local caches and interpreter sidecars
