@@ -110,7 +110,7 @@ class TestConfigStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verci")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
         creds = SpotifyCredentials(
             client_id="client_1234567890",
             client_secret="super_secret_value_xyz",
@@ -133,7 +133,7 @@ class TestConfigStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verci")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
         store.save_credentials(
             SpotifyCredentials(
                 client_id="cid123",
@@ -163,7 +163,7 @@ class TestConfigStore:
             encoding="utf-8",
         )
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: ws)
-        app_dir = tmp_path / "appdata" / "Verci"
+        app_dir = tmp_path / "appdata" / "Verse"
 
         store1 = ConfigStore(data_dir=app_dir)
         assert store1.load_credentials().client_id == "legacy_id"
@@ -183,7 +183,7 @@ class TestConfigStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verci")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
         store.credentials_path.parent.mkdir(parents=True, exist_ok=True)
         store.credentials_path.write_text(
             json.dumps({"client_id": "cid", "client_secret": "plain_secret"}),

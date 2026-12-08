@@ -1,4 +1,4 @@
-# Local credentials, tokens, and user preferences (stored in %APPDATA%\Verci)
+# Local credentials, tokens, and user preferences (stored in %APPDATA%\Verse)
 config.json
 credentials.json
 settings.json

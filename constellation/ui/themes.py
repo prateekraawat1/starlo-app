@@ -177,7 +177,7 @@ def sparkle_star_path(center: QPointF, outer_r: float, pinch: float = 0.08) -> Q
 
 
 def paint_app_badge(painter: QPainter, width: int, height: int) -> None:
-    """Paint Verci's Apple-style squircle badge onto `painter`."""
+    """Paint Verse's Apple-style squircle badge onto `painter`."""
     painter.setRenderHint(QPainter.Antialiasing)
     pad = max(1.0, width * 0.03)
     r = QRectF(pad, pad, width - 2 * pad, height - 2 * pad)

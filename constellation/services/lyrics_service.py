@@ -22,7 +22,7 @@ _MAX_TIMESTAMP_MS = 24 * 3600 * 1000
 _TIMESTAMP_RE = re.compile(r"\[(\d{1,4}):(\d+(?:\.\d+)?)\]")
 
 _SESSION = requests.Session()
-_SESSION.headers.update({"User-Agent": "Verci/1.0 (Windows Desktop Lyrics)"})
+_SESSION.headers.update({"User-Agent": "Verse/1.0 (Windows Desktop Lyrics)"})
 
 
 @dataclass

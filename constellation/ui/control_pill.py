@@ -25,7 +25,7 @@ class OverlayControlPill(QWidget):
             Qt.Tool | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAccessibleName("Verci Overlay Controls")
+        self.setAccessibleName("Verse Overlay Controls")
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(7, 5, 7, 5)
@@ -67,16 +67,16 @@ class OverlayControlPill(QWidget):
 
         if on_settings is not None:
             settings_btn = QPushButton("Settings")
-            settings_btn.setToolTip("Open Verci Setup & Customize")
-            settings_btn.setAccessibleName("Open Verci Settings")
+            settings_btn.setToolTip("Open Verse Setup & Customize")
+            settings_btn.setAccessibleName("Open Verse Settings")
             settings_btn.setCursor(Qt.PointingHandCursor)
             settings_btn.setStyleSheet(pill_btn_qss)
             settings_btn.clicked.connect(on_settings)
             layout.addWidget(settings_btn)
 
         exit_btn = QPushButton("Exit")
-        exit_btn.setToolTip("Quit Verci")
-        exit_btn.setAccessibleName("Exit Verci")
+        exit_btn.setToolTip("Quit Verse")
+        exit_btn.setAccessibleName("Exit Verse")
         exit_btn.setCursor(Qt.PointingHandCursor)
         exit_btn.setStyleSheet(
             'QPushButton { color: #fff; background: rgba(255, 255, 255, 18); '

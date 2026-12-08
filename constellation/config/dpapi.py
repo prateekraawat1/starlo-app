@@ -36,7 +36,7 @@ def protect_secret(plaintext: str) -> str:
     kernel32 = ctypes.windll.kernel32
     ok = crypt32.CryptProtectData(
         ctypes.byref(in_blob),
-        "Verci Spotify Secret",
+        "Verse Spotify Secret",
         None,
         None,
         None,

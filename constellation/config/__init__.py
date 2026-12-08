@@ -1,4 +1,4 @@
-"""Configuration package for Verci."""
+"""Configuration package for Verse."""
 
 from constellation.config.models import (
     DEFAULT_REDIRECT_URI,

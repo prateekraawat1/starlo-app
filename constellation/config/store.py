@@ -2,9 +2,9 @@
 Persistent per-user AppData configuration store.
 
 Stores credentials (`credentials.json`), customization (`settings.json`), and
-OAuth tokens (`.spotify_cache`) in `%APPDATA%\\Verci` cleanly
+OAuth tokens (`.spotify_cache`) in `%APPDATA%\\Verse` cleanly
 outside the source tree, automatically migrating any legacy local `config.json`,
-`.spotify_cache`, or `%APPDATA%\\ConstellationLyrics` data once on first run.
+`.spotify_cache`, `%APPDATA%\\ConstellationLyrics`, or `%APPDATA%\\Verci` data once on first run.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def _legacy_workspace_dir() -> Path:
 def user_data_dir() -> Path:
     appdata = os.environ.get("APPDATA")
     base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
-    return base / "Verci"
+    return base / "Verse"
 
 
 def _read_json(path: Path) -> dict:
@@ -73,18 +73,19 @@ class ConfigStore:
         if self._migration_marker.exists():
             return
 
-        legacy_app_dir = self.data_dir.parent / "ConstellationLyrics"
-        for src, dst in (
-            (legacy_app_dir / "credentials.json", self.credentials_path),
-            (legacy_app_dir / "settings.json", self.settings_path),
-            (legacy_app_dir / ".spotify_cache", self.cache_path),
-        ):
-            if not dst.exists() and src.exists():
-                try:
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src, dst)
-                except OSError:
-                    pass
+        for legacy_name in ("Verci", "ConstellationLyrics"):
+            legacy_app_dir = self.data_dir.parent / legacy_name
+            for src, dst in (
+                (legacy_app_dir / "credentials.json", self.credentials_path),
+                (legacy_app_dir / "settings.json", self.settings_path),
+                (legacy_app_dir / ".spotify_cache", self.cache_path),
+            ):
+                if not dst.exists() and src.exists():
+                    try:
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst)
+                    except OSError:
+                        pass
 
         legacy_dir = _legacy_workspace_dir()
         legacy_cfg = legacy_dir / "config.json"

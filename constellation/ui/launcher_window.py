@@ -107,7 +107,7 @@ class LauncherWindow(QWidget):
         self._syncing_controls = False
         self._preset_buttons: Dict[str, QPushButton] = {}
 
-        self.setWindowTitle("Verci")
+        self.setWindowTitle("Verse")
         self.setWindowIcon(build_app_icon())
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -153,8 +153,8 @@ class LauncherWindow(QWidget):
         self.close_dot.setObjectName("TrafficClose")
         self.close_dot.setFixedSize(13, 13)
         self.close_dot.setCursor(Qt.PointingHandCursor)
-        self.close_dot.setToolTip("Quit Verci")
-        self.close_dot.setAccessibleName("Quit Verci")
+        self.close_dot.setToolTip("Quit Verse")
+        self.close_dot.setAccessibleName("Quit Verse")
         self.close_dot.clicked.connect(self._on_close_dot_clicked)
 
         self.min_dot = QPushButton("")
@@ -162,7 +162,7 @@ class LauncherWindow(QWidget):
         self.min_dot.setFixedSize(13, 13)
         self.min_dot.setCursor(Qt.PointingHandCursor)
         self.min_dot.setToolTip("Minimize")
-        self.min_dot.setAccessibleName("Minimize Verci")
+        self.min_dot.setAccessibleName("Minimize Verse")
         self.min_dot.clicked.connect(self.showMinimized)
 
         topbar.addWidget(self.close_dot)
@@ -194,7 +194,7 @@ class LauncherWindow(QWidget):
         self.test_btn.setFixedHeight(48)
         self.test_btn.clicked.connect(self._on_secondary_clicked)
 
-        self.launch_btn = QPushButton("Launch Verci Overlay")
+        self.launch_btn = QPushButton("Launch Verse Overlay")
         self.launch_btn.setObjectName("PrimaryButton")
         self.launch_btn.setCursor(Qt.PointingHandCursor)
         self.launch_btn.setFixedHeight(48)
@@ -560,7 +560,7 @@ class LauncherWindow(QWidget):
             self.form_container.hide()
             self.toggle_edit_btn.setText("Edit Details")
             self.toggle_edit_btn.show()
-            self.launch_btn.setText("Launch Verci Overlay")
+            self.launch_btn.setText("Launch Verse Overlay")
 
             if SpotifyClient.has_cached_token_file(self._cache_path):
                 self._set_status_pill("Spotify Linked", connected=True)
@@ -628,10 +628,10 @@ class LauncherWindow(QWidget):
         else:
             self.test_btn.setText("Test Connection")
             self.launch_btn.setText(
-                "Launch Verci Overlay" if self._creds.is_complete else "Save && Launch Overlay"
+                "Launch Verse Overlay" if self._creds.is_complete else "Save && Launch Overlay"
             )
-            self.close_dot.setToolTip("Quit Verci")
-            self.close_dot.setAccessibleName("Quit Verci")
+            self.close_dot.setToolTip("Quit Verse")
+            self.close_dot.setAccessibleName("Quit Verse")
 
     def _sync_stack_height(self) -> None:
         current_idx = self.stack.currentIndex()

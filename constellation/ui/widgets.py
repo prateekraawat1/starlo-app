@@ -68,12 +68,12 @@ class GlassShell(QWidget):
 
 
 class SparkleIcon(QWidget):
-    """Rounded Apple-style app icon badge featuring Verci's 4-point star."""
+    """Rounded Apple-style app icon badge featuring Verse's 4-point star."""
 
     def __init__(self, size: int = 56, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setFixedSize(size, size)
-        self.setAccessibleName("Verci App Badge")
+        self.setAccessibleName("Verse App Badge")
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -179,7 +179,7 @@ class ColorSwatchButton(QPushButton):
 
 
 class MiniPreviewWidget(QWidget):
-    """Animated miniature preview of Verci's lyric & Beat Glow appearance."""
+    """Animated miniature preview of Verse's lyric & Beat Glow appearance."""
 
     def __init__(self, settings: AppearanceSettings, parent: Optional[QWidget] = None):
         super().__init__(parent)

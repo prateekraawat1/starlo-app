@@ -65,7 +65,7 @@ class AppController(QObject):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(build_app_icon(), self)
-        tray.setToolTip("Verci")
+        tray.setToolTip("Verse")
 
         menu = QMenu()
         open_action = menu.addAction("Open Setup && Customize")
