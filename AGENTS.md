@@ -4,19 +4,19 @@ Instructions for AI coding agents working in this repository.
 
 ## 1. Project Overview
 
-**Verse** (package `constellation`, v1.0.0, App ID `verse.lyrics.desktop`) is a Windows desktop application and translucent click-through overlay that renders synced Spotify playback lyrics as animated star constellations, kinetic stacked typography, or floating album-art lyrics with a corner-roaming Beat Glow perimeter.
+**Verse** (package `constellation`, v1.0.0, App ID `verse.lyrics.desktop`) is a Windows desktop application and translucent click-through overlay that renders synced Spotify playback lyrics as animated star constellations, kinetic stacked typography, or floating album-art lyrics with a corner-roaming Beat Glow perimeter. The source also runs on macOS; Windows is the packaged target.
 
-- **Runtime & Stack**: Python 3.10+ on Windows, `PySide6>=6.6`, `spotipy>=2.23`, `requests>=2.31` ([`requirements.txt`](requirements.txt)).
+- **Runtime & Stack**: Python 3.10+ on Windows and macOS, `PySide6>=6.6`, `spotipy>=2.23`, `requests>=2.31`; macOS also installs `keyring` for Keychain storage ([`requirements.txt`](requirements.txt)).
 - **Run locally**: `python main.py`
 - **Package executable**: `pyinstaller --onefile --windowed --name "Verse" main.py`
 - **Syntax / import sanity check**: `python -m compileall main.py constellation`
 
 ## 2. Repository Structure & Architecture
 
-- [`main.py`](main.py) — Windows entrypoint; sets `AppUserModelID` and enforces single-instance launch via `QLocalServer` / `QLocalSocket` (`VerseSingleInstanceSocket`).
+- [`main.py`](main.py) — Cross-platform entrypoint; sets Windows `AppUserModelID` and enforces single-instance launch via `QLocalServer` / `QLocalSocket` (`VerseSingleInstanceSocket`).
 - [`constellation/config/models.py`](constellation/config/models.py) — Typed dataclasses `SpotifyCredentials` and `AppearanceSettings` (validates and clamps settings in `AppearanceSettings.from_dict`).
-- [`constellation/config/store.py`](constellation/config/store.py) — `ConfigStore` managing `%APPDATA%\Verse` (`credentials.json`, `settings.json`, `.spotify_cache`) and one-time migration from legacy root files or `%APPDATA%\ConstellationLyrics` / `%APPDATA%\Verci`.
-- [`constellation/services/spotify_service.py`](constellation/services/spotify_service.py) — `SpotifyClient` (Spotipy OAuth wrapper) plus `ConnectionVerifyWorker` and `PlaybackSyncWorker` (`QThread` workers polling every `2000` ms and fetching album art).
+- [`constellation/config/store.py`](constellation/config/store.py) — `ConfigStore` managing per-user files (`%APPDATA%\Verse` on Windows, `~/Library/Application Support/Verse` on macOS) and one-time migration from legacy files.
+- [`constellation/services/spotify_service.py`](constellation/services/spotify_service.py) — `SpotifyClient` (Spotipy OAuth wrapper) plus `ConnectionVerifyWorker` and `PlaybackSyncWorker` (`QThread` workers polling every `2000` ms and fetching album art). Spotipy cache files use owner-only permissions.
 - [`constellation/services/lyrics_service.py`](constellation/services/lyrics_service.py) — `Word`, `Line`, `fetch_lrc()`, `parse_lrc()`, `current_line()`, and `LyricsService` (in-memory cache of up to 32 tracks via `https://lrclib.net/api/search`).
 - [`constellation/services/controller.py`](constellation/services/controller.py) — `AppController` wiring `ConfigStore`, `LauncherWindow`, `ConstellationOverlay`, `OverlayControlPill`, `QSystemTrayIcon`, and the 16 ms `Qt.PreciseTimer` (~60 fps) render tick.
 - [`constellation/ui/themes.py`](constellation/ui/themes.py) — `THEME_PRESETS`, `ANIMATION_OPTIONS` registry, `BEAT_VISUALIZER_MODES`, `BORDER_MODES`, `STARLIGHT_SPEEDS`, `FONT_SCALES`, vector badge/star geometry (`sparkle_star_path()`, `paint_app_badge()`, `build_app_icon()`), and inline lyric glyphs (`match_word_glyph()`, `draw_lyric_glyph()`).
@@ -38,7 +38,7 @@ Instructions for AI coding agents working in this repository.
 - **Keep I/O off the GUI thread**: All Spotify API requests, OAuth flows, `lrclib.net` calls, and album-art downloads must run inside `QThread` workers (`ConnectionVerifyWorker`, `PlaybackSyncWorker`) and communicate with `AppController` / UI via Qt signals.
 - **Keep the 60 fps tick lean**: `AppController._tick()` (16 ms) and `ConstellationOverlay.paintEvent()` must stay allocation-light with zero network or disk I/O. Cache scaled/blurred artwork pixmaps as in `_ensure_blurred_album_art()`.
 - **Protect credentials & OAuth tokens**:
-  - Persist secrets only via `ConfigStore` under `%APPDATA%\Verse`.
+  - Persist secrets only via `ConfigStore`; use Windows DPAPI or macOS Keychain for the Spotify Client Secret.
   - Never log, print, or expose `client_secret` or cached OAuth tokens in UI messages, errors, or tests; use `SpotifyCredentials.masked_client_id()` in user-facing summaries.
   - Keep Spotify OAuth scopes minimal (`user-read-currently-playing user-read-playback-state`) and retain `DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"`.
 - **Input & settings validation**: Clamp numeric settings in `AppearanceSettings.from_dict()` (`glow_intensity` 20–100, `background_opacity` 35–100) and handle network/JSON errors gracefully so playback polling never crashes the overlay.
@@ -93,7 +93,7 @@ All UI work spans two distinct surfaces that share one cohesive aesthetic: **Fro
 
 Before committing UI or rendering changes:
 1. Run `python -m compileall main.py constellation` to confirm zero syntax/import errors.
-2. Launch `python main.py` when on a Windows desktop session to inspect `LauncherWindow` (`Connection` and `Customize` tabs), `MiniPreviewWidget`, `OverlayControlPill`, and `ConstellationOverlay` across theme presets and low/high `background_opacity`.
+2. Launch `python main.py` on a Windows or macOS desktop session to inspect `LauncherWindow` (`Connection` and `Customize` tabs), `MiniPreviewWidget`, `OverlayControlPill`, and `ConstellationOverlay` across theme presets and low/high `background_opacity`. Global hotkeys are Windows-only.
 3. Check contrast, text wrapping, collapsed/expanded card height transitions (`_sync_stack_height()`), and clean exit via both the tray icon and `OverlayControlPill`.
 
 ## 6. Installed Project Skills (`.agents/skills/`)
