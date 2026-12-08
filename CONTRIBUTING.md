@@ -6,10 +6,10 @@ Thank you for helping improve **Verse**! This guide covers local setup, architec
 
 ## 1. Prerequisites & Local Setup
 
-- **OS**: Windows 10/11 (primary target; offscreen Qt tests also run headlessly via `QT_QPA_PLATFORM=offscreen`)
+- **OS**: Windows 10/11 (packaged target) or macOS (source; offscreen Qt tests run with `QT_QPA_PLATFORM=offscreen`)
 - **Python**: 3.10+ (developed and verified on Python 3.12)
 
-Install runtime and test dependencies:
+Install runtime and test dependencies (the macOS Keychain backend is installed on macOS):
 
 ```powershell
 pip install -r requirements.txt
@@ -32,9 +32,9 @@ python main.py
 
 ## 2. Project Layout
 
-- `main.py` — Windows entrypoint, `AppUserModelID`, and user-scoped single-instance IPC (`QLocalServer`).
-- `constellation/config/` — Typed `SpotifyCredentials`, `AppearanceSettings`, `CustomThemePreset` (`models.py`), Windows DPAPI secret helpers (`dpapi.py`), and `%APPDATA%\Verse` persistence (`store.py`).
-- `constellation/services/` — Non-blocking Spotify playback/auth `QThread` workers (`spotify_service.py`), cached `lrclib.net` synced/plain lyrics (`lyrics_service.py`), Windows global hotkeys (`hotkeys.py`), and `AppController` (`controller.py`).
+- `main.py` — Cross-platform entrypoint, Windows `AppUserModelID`, and user-scoped single-instance IPC (`QLocalServer`).
+- `constellation/config/` — Typed `SpotifyCredentials`, `AppearanceSettings`, `CustomThemePreset` (`models.py`), Windows DPAPI and macOS Keychain secret helpers (`dpapi.py`), and per-platform user configuration storage (`store.py`).
+- `constellation/services/` — Non-blocking Spotify playback/auth `QThread` workers (`spotify_service.py`), cached `lrclib.net` synced/plain lyrics (`lyrics_service.py`), Windows-only global hotkeys (`hotkeys.py`), and `AppController` (`controller.py`).
 - `constellation/ui/` — Frosted Nocturne Glass launcher (`launcher_window.py`, `styles.py`, `widgets.py`), theme presets & inline vector glyphs (`themes.py`, `palette.py`), perimeter lighting (`beat_glow.py`), floating pill (`control_pill.py`), and click-through fullscreen overlay (`overlay_window.py`).
 - `tests/` — Unit and offscreen PySide6 integration tests.
 

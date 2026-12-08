@@ -1,9 +1,10 @@
 # Verse
 
-A Windows desktop app and translucent click-through overlay that renders the
+A desktop app and translucent click-through overlay that renders the
 currently playing Spotify track's lyrics as animated star constellations,
 kinetic stacked typography, or floating album-art lyrics with a corner-roaming
-Beat Glow border around your screen.
+Beat Glow border around your screen. Windows is the packaged target; the source
+also runs on macOS.
 
 ## Animation Modes
 
@@ -24,19 +25,33 @@ Blurred album artwork backdrop with moody vignette and bottom-to-center floating
 
 ## Setup & Run
 
-1. **Install Python 3.10+** on Windows.
+1. **Install Python 3.10+** on Windows or macOS.
 2. **Install dependencies:**
-   ```powershell
-   pip install -r requirements.txt
+   ```console
+   python -m pip install -r requirements.txt
    ```
 3. **Run the app:**
-   ```powershell
+   ```console
    python main.py
    ```
 4. **First-time Spotify setup (inside the app UI):**
    - On launch, Verse greets you with a setup window.
    - Create a free app at https://developer.spotify.com/dashboard with Redirect URI `http://127.0.0.1:8888/callback`.
-   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\Verse` so you don't have to re-enter them).
+   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay**.
+   - Windows stores data under `%APPDATA%\Verse`; macOS uses `~/Library/Application Support/Verse` and stores the Client Secret in the login Keychain.
+
+### Run from source on macOS
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python main.py
+```
+
+The app's overlay, launcher, Spotify sync, and tray controls are available on
+macOS. Global hotkeys are currently Windows-only. macOS source tests run in
+GitHub Actions; standalone macOS app packaging is not provided.
 
 ## Download for Windows
 
@@ -46,8 +61,8 @@ Verse is not currently code-signed, so Windows may show a SmartScreen warning. O
 
 ## Features & Architecture
 
-- **`main.py`** — Windows entrypoint with single-instance protection and taskbar AppUserModelID.
-- **`constellation/config/`** — Typed `SpotifyCredentials` and `AppearanceSettings` models (`models.py`) and per-user AppData persistence (`store.py`).
+- **`main.py`** — Cross-platform Python entrypoint with single-instance protection; sets the taskbar AppUserModelID on Windows.
+- **`constellation/config/`** — Typed `SpotifyCredentials` and `AppearanceSettings` models (`models.py`) and per-user configuration storage (`store.py`).
 - **`constellation/services/`** — Non-blocking Spotify playback polling (`spotify_service.py`), cached lrclib.net synced lyrics (`lyrics_service.py`), and `AppController` coordinating the launcher, overlay, and system tray (`controller.py`).
 - **`constellation/ui/`** — Apple/macOS-inspired frosted glass setup & customization hub (`launcher_window.py`, `widgets.py`), theme presets and extensible animation registry (`themes.py`), and the click-through overlay (`overlay_window.py`).
 
