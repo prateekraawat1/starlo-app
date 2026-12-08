@@ -14,8 +14,30 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
+      - name: Check tag publisher
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_ACTOR -ne $env:GITHUB_REPOSITORY_OWNER) {
+            Write-Error "Only the repository owner may publish a tagged release."
+            exit 1
+          }
+
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag points to main
+        shell: pwsh
+        run: |
+          git fetch origin main --no-tags
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not fetch main to validate the release tag."
+          }
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release tags must point to a commit on main."
+          }
 
       - name: Set up Python
         uses: actions/setup-python@v5
