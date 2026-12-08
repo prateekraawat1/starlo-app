@@ -10,6 +10,7 @@ import pytest
 from constellation.config.models import (
     DEFAULT_REDIRECT_URI,
     AppearanceSettings,
+    CustomThemePreset,
     SpotifyCredentials,
     validate_redirect_uri,
 )
@@ -191,3 +192,115 @@ class TestConfigStore:
         )
         loaded = store.load_credentials()
         assert loaded.client_secret == "plain_secret"
+
+    def test_custom_presets_crud_upsert_and_cap_at_12(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
+        assert store.custom_presets_path == store.data_dir / "custom_presets.json"
+        assert store.load_custom_presets() == []
+
+        for idx in range(14):
+            result = store.save_custom_preset(
+                CustomThemePreset(
+                    id=f"preset_{idx}",
+                    name=f"Preset {idx}",
+                    border_primary_hex="#112233",
+                    border_secondary_hex="#445566",
+                    star_color_hex="#778899",
+                    line_color_hex="#aabbcc",
+                )
+            )
+        assert len(result) == 12
+        assert result[-1].id == "preset_13"
+        assert result[0].id == "preset_2"
+
+        # Upsert existing preset updates it in-place without growing list.
+        updated = store.save_custom_preset(
+            CustomThemePreset(
+                id="preset_5",
+                name="Renamed Five",
+                border_primary_hex="#ffffff",
+                border_secondary_hex="#000000",
+                star_color_hex="#123456",
+                line_color_hex="#654321",
+            )
+        )
+        assert len(updated) == 12
+        matched = [p for p in updated if p.id == "preset_5"]
+        assert len(matched) == 1
+        assert matched[0].name == "Renamed Five"
+        assert matched[0].border_primary_hex == "#ffffff"
+
+        after_delete = store.delete_custom_preset("preset_5")
+        assert len(after_delete) == 11
+        assert all(p.id != "preset_5" for p in after_delete)
+        assert store.load_custom_presets() == after_delete
+
+    def test_export_and_import_theme_bundle_roundtrip_and_safety(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
+
+        settings = AppearanceSettings(
+            theme_id="custom",
+            border_primary_hex="#102030",
+            animation_id="kinetic_stack",
+            glow_intensity=72,
+            background_opacity=80,
+        )
+        presets = [
+            CustomThemePreset(
+                id=f"p_{i}",
+                name=f"Theme {i}",
+                border_primary_hex="#102030",
+                border_secondary_hex="#405060",
+                star_color_hex="#708090",
+                line_color_hex="#a0b0c0",
+            )
+            for i in range(15)
+        ]
+        bundle_path = tmp_path / "bundle.json"
+        store.export_theme_bundle(bundle_path, settings, presets)
+
+        loaded_settings, loaded_presets = store.import_theme_bundle(bundle_path)
+        assert loaded_settings == settings
+        assert len(loaded_presets) == 12
+        assert loaded_presets[0].id == "p_0"
+        assert loaded_presets[-1].id == "p_11"
+
+        # Corrupt / invalid JSON bundle safely returns (None, [])
+        bad_json = tmp_path / "bad.json"
+        bad_json.write_text("{corrupt", encoding="utf-8")
+        assert store.import_theme_bundle(bad_json) == (None, [])
+        assert store.import_theme_bundle(tmp_path / "missing.json") == (None, [])
+
+        # Partial bundle ignores invalid preset entries and missing settings
+        partial_path = tmp_path / "partial.json"
+        partial_path.write_text(
+            json.dumps(
+                {
+                    "settings": "not-a-dict",
+                    "presets": [
+                        {"id": "", "name": "Missing ID"},
+                        "not-a-dict",
+                        {
+                            "id": "valid_1",
+                            "name": "Valid",
+                            "border_primary_hex": "#abcdef",
+                            "border_secondary_hex": "badhex",
+                            "star_color_hex": "#111111",
+                            "line_color_hex": "#222222",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        p_settings, p_presets = store.import_theme_bundle(partial_path)
+        assert p_settings is None
+        assert len(p_presets) == 1
+        assert p_presets[0].id == "valid_1"
+        assert p_presets[0].border_secondary_hex == AppearanceSettings().border_secondary_hex

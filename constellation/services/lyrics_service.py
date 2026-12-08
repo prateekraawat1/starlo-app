@@ -43,6 +43,13 @@ class Line:
         return " ".join(w.text for w in self.words)
 
 
+@dataclass
+class LyricsResult:
+    lines: List[Line]
+    is_synced: bool = True
+    is_instrumental: bool = False
+
+
 def _read_bounded_json(resp: requests.Response, max_bytes: int) -> object:
     content_length = resp.headers.get("Content-Length")
     if content_length:
@@ -65,9 +72,10 @@ def _read_bounded_json(resp: requests.Response, max_bytes: int) -> object:
     return json.loads(b"".join(chunks).decode("utf-8"))
 
 
-def fetch_lrc(
+def fetch_lyrics_bundle(
     track_name: str, artist_name: str, duration_sec: Optional[int] = None
-) -> Optional[str]:
+) -> tuple[Optional[str], Optional[str], bool]:
+    """Fetch `(synced_lyrics, plain_lyrics, is_instrumental)` from lrclib.net."""
     params: dict[str, object] = {"track_name": track_name, "artist_name": artist_name}
     if duration_sec and duration_sec > 0:
         params["duration"] = duration_sec
@@ -77,15 +85,15 @@ def fetch_lrc(
         resp.raise_for_status()
         results = _read_bounded_json(resp, _MAX_LRC_RESPONSE_BYTES)
     except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
+        return None, None, False
     finally:
         resp.close()
 
     if not isinstance(results, list) or not results:
-        return None
+        return None, None, False
     dict_results = [r for r in results if isinstance(r, dict)]
     if not dict_results:
-        return None
+        return None, None, False
 
     best = dict_results[0]
     if duration_sec:
@@ -93,8 +101,37 @@ def fetch_lrc(
             dict_results,
             key=lambda r: abs(int(r.get("duration") or 0) - duration_sec),
         )
-    synced = best.get("syncedLyrics")
-    return synced if isinstance(synced, str) else None
+    raw_synced = best.get("syncedLyrics")
+    raw_plain = best.get("plainLyrics")
+    synced = raw_synced if isinstance(raw_synced, str) and raw_synced.strip() else None
+    plain = raw_plain if isinstance(raw_plain, str) and raw_plain.strip() else None
+    is_instrumental = bool(best.get("instrumental", False))
+    return synced, plain, is_instrumental
+
+
+def fetch_lrc(
+    track_name: str, artist_name: str, duration_sec: Optional[int] = None
+) -> Optional[str]:
+    return fetch_lyrics_bundle(track_name, artist_name, duration_sec)[0]
+
+
+def _build_word_timings(words_text: List[str], start_ms: int, end_ms: int) -> List[Word]:
+    span = max(end_ms - start_ms, 200)
+    total_chars = sum(len(w) for w in words_text) or 1
+    cursor = start_ms
+    words: List[Word] = []
+    for idx, word_str in enumerate(words_text):
+        if idx == len(words_text) - 1:
+            word_end = max(cursor + 1, end_ms)
+        else:
+            remaining_words = len(words_text) - idx
+            remaining_span = max(remaining_words, end_ms - cursor)
+            share = len(word_str) / total_chars
+            dur = max(1, min(remaining_span - (remaining_words - 1), int(round(span * share))))
+            word_end = cursor + dur
+        words.append(Word(text=word_str, start_ms=cursor, end_ms=word_end))
+        cursor = word_end
+    return words
 
 
 def parse_lrc(lrc_text: str) -> List[Line]:
@@ -142,21 +179,33 @@ def parse_lrc(lrc_text: str) -> List[Line]:
         if not words_text:
             continue
 
-        span = max(end_ms - start_ms, 200)
-        total_chars = sum(len(w) for w in words_text) or 1
-        cursor = start_ms
-        words: List[Word] = []
-        for idx, word_str in enumerate(words_text):
-            if idx == len(words_text) - 1:
-                word_end = max(cursor + 1, end_ms)
-            else:
-                remaining_words = len(words_text) - idx
-                remaining_span = max(remaining_words, end_ms - cursor)
-                share = len(word_str) / total_chars
-                dur = max(1, min(remaining_span - (remaining_words - 1), int(round(span * share))))
-                word_end = cursor + dur
-            words.append(Word(text=word_str, start_ms=cursor, end_ms=word_end))
-            cursor = word_end
+        words = _build_word_timings(words_text, start_ms, end_ms)
+        lines.append(Line(words=words, start_ms=start_ms, end_ms=end_ms))
+    return lines
+
+
+def parse_plain_lyrics(plain_text: str, duration_sec: Optional[int] = None) -> List[Line]:
+    """Distribute unsynced plain-text lyric lines evenly across the track duration."""
+    non_empty = [ln.strip() for ln in plain_text.splitlines() if ln.strip()][:_MAX_LRC_LINES]
+    if not non_empty:
+        return []
+
+    total_ms = max((duration_sec or 0) * 1000, len(non_empty) * 4000)
+    window_start = 500
+    window_end = total_ms - 500
+    window_span = max(window_end - window_start, len(non_empty) * 200)
+    count = len(non_empty)
+
+    lines: List[Line] = []
+    for idx, text in enumerate(non_empty):
+        start_ms = window_start + int(round(idx * window_span / count))
+        end_ms = window_start + int(round((idx + 1) * window_span / count))
+        if end_ms <= start_ms:
+            end_ms = start_ms + 200
+        words_text = text.split()
+        if not words_text:
+            continue
+        words = _build_word_timings(words_text, start_ms, end_ms)
         lines.append(Line(words=words, start_ms=start_ms, end_ms=end_ms))
     return lines
 
@@ -178,9 +227,68 @@ class LyricsService:
     """Thread-safe LRU cached lyric fetcher."""
 
     def __init__(self, max_cached: int = 32):
-        self._cache: OrderedDict[Tuple[str, str], List[Line]] = OrderedDict()
+        self._cache: OrderedDict[Tuple[str, str], LyricsResult] = OrderedDict()
         self._max_cached = max(1, max_cached)
         self._lock = threading.Lock()
+
+    def get_lyrics(
+        self,
+        track_id: str,
+        track_name: str,
+        artist_name: str,
+        duration_sec: Optional[int] = None,
+    ) -> LyricsResult:
+        key = (track_id or track_name.lower(), artist_name.lower())
+        with self._lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                return self._cache[key]
+
+        try:
+            synced, plain, is_instrumental = fetch_lyrics_bundle(
+                track_name, artist_name, duration_sec
+            )
+        except requests.RequestException:
+            return LyricsResult(lines=[], is_synced=True, is_instrumental=False)
+
+        result = self._build_result(synced, plain, is_instrumental, duration_sec)
+        with self._lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+            else:
+                if len(self._cache) >= self._max_cached:
+                    self._cache.popitem(last=False)
+                self._cache[key] = result
+            return result
+
+    @staticmethod
+    def _build_result(
+        synced: Optional[str],
+        plain: Optional[str],
+        is_instrumental: bool,
+        duration_sec: Optional[int],
+    ) -> LyricsResult:
+        if synced:
+            synced_lines = parse_lrc(synced)
+            if synced_lines:
+                return LyricsResult(
+                    lines=synced_lines,
+                    is_synced=True,
+                    is_instrumental=is_instrumental,
+                )
+        if plain and not is_instrumental:
+            plain_lines = parse_plain_lyrics(plain, duration_sec)
+            if plain_lines:
+                return LyricsResult(
+                    lines=plain_lines,
+                    is_synced=False,
+                    is_instrumental=False,
+                )
+        return LyricsResult(
+            lines=[],
+            is_synced=not is_instrumental,
+            is_instrumental=is_instrumental,
+        )
 
     def get_lines(
         self,
@@ -189,23 +297,4 @@ class LyricsService:
         artist_name: str,
         duration_sec: Optional[int] = None,
     ) -> List[Line]:
-        key = (track_id or track_name.lower(), artist_name.lower())
-        with self._lock:
-            if key in self._cache:
-                self._cache.move_to_end(key)
-                return self._cache[key]
-
-        try:
-            lrc = fetch_lrc(track_name, artist_name, duration_sec)
-            lines = parse_lrc(lrc) if lrc else []
-        except requests.RequestException:
-            return []
-
-        with self._lock:
-            if key in self._cache:
-                self._cache.move_to_end(key)
-            else:
-                if len(self._cache) >= self._max_cached:
-                    self._cache.popitem(last=False)
-                self._cache[key] = lines
-            return lines
+        return self.get_lyrics(track_id, track_name, artist_name, duration_sec).lines

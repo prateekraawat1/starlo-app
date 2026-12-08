@@ -1,8 +1,9 @@
-"""Configuration package for Verse."""
+"""Configuration package for Verci."""
 
 from constellation.config.models import (
     DEFAULT_REDIRECT_URI,
     AppearanceSettings,
+    CustomThemePreset,
     SpotifyCredentials,
     validate_redirect_uri,
 )
@@ -12,6 +13,7 @@ __all__ = [
     "DEFAULT_REDIRECT_URI",
     "AppearanceSettings",
     "ConfigStore",
+    "CustomThemePreset",
     "SpotifyCredentials",
     "user_data_dir",
     "validate_redirect_uri",

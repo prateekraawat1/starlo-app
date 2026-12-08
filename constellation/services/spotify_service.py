@@ -233,6 +233,7 @@ class PlaybackSyncWorker(QThread):
 
     playback_updated = Signal(object)       # PlaybackState | None
     lyrics_updated = Signal(str, object)    # track_id, list[Line]
+    lyrics_meta_updated = Signal(str, bool, bool)  # track_id, is_synced, is_instrumental
     album_art_updated = Signal(str, object) # track_id, QImage | None
     status_changed = Signal(str)
     error_occurred = Signal(str)
@@ -251,7 +252,18 @@ class PlaybackSyncWorker(QThread):
         self._poll_ms = poll_ms
         self._running = True
         self._last_track_id: Optional[str] = None
+        self._last_status_suffix: str = ""
         self._art_cache: OrderedDict[str, QImage] = OrderedDict()
+
+    @staticmethod
+    def _lyrics_status_suffix(
+        is_synced: bool, is_instrumental: bool, has_lines: bool
+    ) -> str:
+        if is_instrumental:
+            return " · Instrumental"
+        if not is_synced and has_lines:
+            return " (Plain Lyrics)"
+        return ""
 
     def stop(self):
         self._running = False
@@ -313,20 +325,33 @@ class PlaybackSyncWorker(QThread):
                 state = client.get_playback()
                 self.playback_updated.emit(state)
                 if state is None:
+                    self._last_status_suffix = ""
                     self.status_changed.emit("Waiting for Spotify playback")
                 else:
-                    self.status_changed.emit(f"{state.track_name} — {state.artist_name}")
                     if state.track_id != self._last_track_id:
                         self._last_track_id = state.track_id
-                        lines = self._lyrics.get_lines(
+                        res = self._lyrics.get_lyrics(
                             state.track_id,
                             state.track_name,
                             state.artist_name,
                             state.duration_ms // 1000,
                         )
-                        self.lyrics_updated.emit(state.track_id, lines)
+                        self._last_status_suffix = self._lyrics_status_suffix(
+                            res.is_synced, res.is_instrumental, bool(res.lines)
+                        )
+                        self.status_changed.emit(
+                            f"{state.track_name} — {state.artist_name}{self._last_status_suffix}"
+                        )
+                        self.lyrics_updated.emit(state.track_id, res.lines)
+                        self.lyrics_meta_updated.emit(
+                            state.track_id, res.is_synced, res.is_instrumental
+                        )
                         art_img = self._fetch_album_art(state.album_art_url)
                         self.album_art_updated.emit(state.track_id, art_img)
+                    else:
+                        self.status_changed.emit(
+                            f"{state.track_name} — {state.artist_name}{self._last_status_suffix}"
+                        )
             except Exception as exc:
                 self.error_occurred.emit(
                     sanitize_spotify_error(exc, self._creds.client_secret)

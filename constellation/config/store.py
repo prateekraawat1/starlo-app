@@ -18,8 +18,12 @@ from pathlib import Path
 from constellation.config.dpapi import protect_secret, unprotect_secret
 from constellation.config.models import (
     AppearanceSettings,
+    CustomThemePreset,
     SpotifyCredentials,
 )
+
+_MAX_CUSTOM_PRESETS = 12
+_MAX_BUNDLE_BYTES = 1_048_576
 
 
 def _legacy_workspace_dir() -> Path:
@@ -34,13 +38,35 @@ def user_data_dir() -> Path:
     return base / "Verse"
 
 
-def _read_json(path: Path) -> dict:
+def _read_json_any(path: Path, max_bytes: int | None = None) -> object:
     try:
+        if max_bytes is not None and path.stat().st_size > max_bytes:
+            return None
         with path.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+            return json.load(f)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _read_json(path: Path) -> dict:
+    data = _read_json_any(path)
+    return data if isinstance(data, dict) else {}
+
+
+def _parse_presets_list(raw: object) -> list[CustomThemePreset]:
+    if not isinstance(raw, list):
+        return []
+    presets: list[CustomThemePreset] = []
+    seen_ids: set[str] = set()
+    for item in raw:
+        parsed = CustomThemePreset.from_dict(item)
+        if parsed is None or parsed.id in seen_ids:
+            continue
+        seen_ids.add(parsed.id)
+        presets.append(parsed)
+        if len(presets) >= _MAX_CUSTOM_PRESETS:
+            break
+    return presets
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -64,6 +90,7 @@ class ConfigStore:
         self.data_dir = data_dir or user_data_dir()
         self.credentials_path = self.data_dir / "credentials.json"
         self.settings_path = self.data_dir / "settings.json"
+        self.custom_presets_path = self.data_dir / "custom_presets.json"
         self.cache_path = self.data_dir / ".spotify_cache"
         self._migration_marker = self.data_dir / ".legacy_migrated"
         self._migrate_legacy_files()
@@ -142,3 +169,68 @@ class ConfigStore:
 
     def save_settings(self, settings: AppearanceSettings) -> None:
         _write_json(self.settings_path, settings.to_dict())
+
+    def load_custom_presets(self) -> list[CustomThemePreset]:
+        raw = _read_json_any(self.custom_presets_path)
+        if isinstance(raw, dict):
+            raw = raw.get("presets")
+        return _parse_presets_list(raw)
+
+    def _write_custom_presets(self, presets: list[CustomThemePreset]) -> None:
+        _write_json(
+            self.custom_presets_path,
+            {"presets": [preset.to_dict() for preset in presets[:_MAX_CUSTOM_PRESETS]]},
+        )
+
+    def save_custom_preset(self, preset: CustomThemePreset) -> list[CustomThemePreset]:
+        presets = self.load_custom_presets()
+        normalized = CustomThemePreset.from_dict(preset.to_dict())
+        if normalized is None:
+            return presets
+
+        for idx, existing in enumerate(presets):
+            if existing.id == normalized.id:
+                presets[idx] = normalized
+                self._write_custom_presets(presets)
+                return presets
+
+        presets.append(normalized)
+        if len(presets) > _MAX_CUSTOM_PRESETS:
+            presets = presets[-_MAX_CUSTOM_PRESETS:]
+        self._write_custom_presets(presets)
+        return presets
+
+    def delete_custom_preset(self, preset_id: str) -> list[CustomThemePreset]:
+        presets = [p for p in self.load_custom_presets() if p.id != preset_id]
+        self._write_custom_presets(presets)
+        return presets
+
+    def export_theme_bundle(
+        self,
+        path: Path,
+        settings: AppearanceSettings,
+        presets: list[CustomThemePreset],
+    ) -> None:
+        target = Path(path)
+        payload = {
+            "version": 1,
+            "settings": settings.to_dict(),
+            "presets": [preset.to_dict() for preset in presets[:_MAX_CUSTOM_PRESETS]],
+        }
+        _write_json(target, payload)
+
+    def import_theme_bundle(
+        self, path: Path
+    ) -> tuple[AppearanceSettings | None, list[CustomThemePreset]]:
+        source = Path(path)
+        raw = _read_json_any(source, max_bytes=_MAX_BUNDLE_BYTES)
+        if not isinstance(raw, dict):
+            return None, []
+        raw_settings = raw.get("settings")
+        settings = (
+            AppearanceSettings.from_dict(raw_settings)
+            if isinstance(raw_settings, dict)
+            else None
+        )
+        presets = _parse_presets_list(raw.get("presets"))
+        return settings, presets

@@ -9,8 +9,9 @@ import pytest
 import requests
 
 from constellation.config.models import SpotifyCredentials
-from constellation.services.lyrics_service import LyricsService
+from constellation.services.lyrics_service import Line, LyricsResult, LyricsService, Word
 from constellation.services.spotify_service import (
+    PlaybackState,
     PlaybackSyncWorker,
     SpotifyClient,
     sanitize_spotify_error,
@@ -136,3 +137,83 @@ class TestFetchAlbumArtGuard:
         )
         assert worker._fetch_album_art("http://169.254.169.254/latest/meta-data/") is None
         assert called is False
+
+
+class TestPlaybackSyncWorkerMetadata:
+    @pytest.mark.parametrize(
+        ("lyrics_result", "expected_status_suffix"),
+        [
+            (
+                LyricsResult(lines=[], is_synced=False, is_instrumental=True),
+                " · Instrumental",
+            ),
+            (
+                LyricsResult(
+                    lines=[Line(words=[Word("Hello", 500, 1500)], start_ms=500, end_ms=1500)],
+                    is_synced=False,
+                    is_instrumental=False,
+                ),
+                " (Plain Lyrics)",
+            ),
+            (
+                LyricsResult(
+                    lines=[Line(words=[Word("Synced", 500, 1500)], start_ms=500, end_ms=1500)],
+                    is_synced=True,
+                    is_instrumental=False,
+                ),
+                "",
+            ),
+        ],
+    )
+    def test_emits_lyrics_meta_and_status_suffix(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        lyrics_result: LyricsResult,
+        expected_status_suffix: str,
+    ):
+        state = PlaybackState(
+            track_id="trk_1",
+            track_name="Nebula",
+            artist_name="Luna",
+            duration_ms=180000,
+            progress_ms=1000,
+            is_playing=True,
+            fetched_at=0.0,
+            album_art_url="",
+        )
+        fake_lyrics = SimpleNamespace(get_lyrics=lambda *a, **kw: lyrics_result)
+        worker = PlaybackSyncWorker(
+            SpotifyCredentials("cid", "csec"),
+            ".spotify_cache",
+            fake_lyrics,  # type: ignore[arg-type]
+            poll_ms=50,
+        )
+
+        polls = 0
+
+        class FakeSpotifyClient:
+            def __init__(self, *_a, **_kw):
+                pass
+
+            def get_playback(self):
+                nonlocal polls
+                polls += 1
+                if polls >= 2:
+                    worker.stop()
+                return state
+
+        monkeypatch.setattr("constellation.services.spotify_service.SpotifyClient", FakeSpotifyClient)
+
+        statuses: list[str] = []
+        meta_events: list[tuple[str, bool, bool]] = []
+        lines_events: list[tuple[str, object]] = []
+        worker.status_changed.connect(statuses.append)
+        worker.lyrics_meta_updated.connect(lambda tid, s, i: meta_events.append((tid, s, i)))
+        worker.lyrics_updated.connect(lambda tid, lines: lines_events.append((tid, lines)))
+
+        worker.run()
+
+        expected_status = f"Nebula — Luna{expected_status_suffix}"
+        assert statuses == [expected_status, expected_status]
+        assert meta_events == [("trk_1", lyrics_result.is_synced, lyrics_result.is_instrumental)]
+        assert lines_events == [("trk_1", lyrics_result.lines)]

@@ -11,10 +11,17 @@ DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
-VALID_ANIMATION_IDS = frozenset({"constellation", "kinetic_stack", "album_kinetic"})
+VALID_ANIMATION_IDS = frozenset({
+    "constellation",
+    "kinetic_stack",
+    "album_kinetic",
+    "karaoke_flow",
+    "minimal_subtitles",
+})
 VALID_BORDER_MODES = frozenset({"corner_roam", "perimeter_sweep", "off"})
 VALID_STARLIGHT_SPEEDS = frozenset({"relaxed", "balanced", "snappy"})
 VALID_FONT_SCALES = frozenset({"compact", "standard", "large"})
+VALID_AUTO_FADE_SECONDS = frozenset({0, 15, 30, 60})
 
 
 def validate_redirect_uri(uri: str) -> tuple[bool, str]:
@@ -99,6 +106,39 @@ class SpotifyCredentials:
         )
 
 
+@dataclass(frozen=True)
+class CustomThemePreset:
+    """User-saved color preset persisted in AppData."""
+
+    id: str
+    name: str
+    border_primary_hex: str
+    border_secondary_hex: str
+    star_color_hex: str
+    line_color_hex: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "CustomThemePreset | None":
+        if not isinstance(data, dict):
+            return None
+        pid = str(data.get("id") or "").strip()[:48]
+        name = str(data.get("name") or "").strip()[:32]
+        if not pid or not name:
+            return None
+        defaults = AppearanceSettings()
+        return cls(
+            id=pid,
+            name=name,
+            border_primary_hex=_valid_hex(data.get("border_primary_hex"), defaults.border_primary_hex),
+            border_secondary_hex=_valid_hex(data.get("border_secondary_hex"), defaults.border_secondary_hex),
+            star_color_hex=_valid_hex(data.get("star_color_hex"), defaults.star_color_hex),
+            line_color_hex=_valid_hex(data.get("line_color_hex"), defaults.line_color_hex),
+        )
+
+
 @dataclass
 class AppearanceSettings:
     """User-customizable colors, animations, and overlay presentation settings."""
@@ -109,11 +149,16 @@ class AppearanceSettings:
     star_color_hex: str = "#74a4ff"
     line_color_hex: str = "#769ce8"
     animation_id: str = "constellation"
-    border_mode: str = "corner_roam"  # "corner_roam" | "perimeter_sweep" | "off"
-    starlight_speed: str = "balanced"  # "relaxed" | "balanced" | "snappy"
-    glow_intensity: int = 85           # 20..100
-    background_opacity: int = 94       # 35..100
-    font_scale: str = "standard"       # "compact" | "standard" | "large"
+    border_mode: str = "corner_roam"   # "corner_roam" | "perimeter_sweep" | "off"
+    starlight_speed: str = "balanced"   # "relaxed" | "balanced" | "snappy"
+    glow_intensity: int = 85            # 20..100
+    background_opacity: int = 94        # 35..100
+    font_scale: str = "standard"        # "compact" | "standard" | "large"
+    target_screen_index: int = 0        # 0..15
+    album_sync_colors: bool = False
+    auto_fade_paused_sec: int = 30      # 0 (off) | 15 | 30 | 60 (clamped 0..120)
+    lyric_offset_ms: int = 0            # -2000..+2000
+    show_album_card: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -135,4 +180,11 @@ class AppearanceSettings:
             glow_intensity=_clamped_int(data.get("glow_intensity"), 20, 100, defaults.glow_intensity),
             background_opacity=_clamped_int(data.get("background_opacity"), 35, 100, defaults.background_opacity),
             font_scale=_valid_choice(data.get("font_scale"), VALID_FONT_SCALES, defaults.font_scale),
+            target_screen_index=_clamped_int(data.get("target_screen_index"), 0, 15, defaults.target_screen_index),
+            album_sync_colors=bool(data.get("album_sync_colors", defaults.album_sync_colors)),
+            auto_fade_paused_sec=_clamped_int(
+                data.get("auto_fade_paused_sec"), 0, 120, defaults.auto_fade_paused_sec
+            ),
+            lyric_offset_ms=_clamped_int(data.get("lyric_offset_ms"), -2000, 2000, defaults.lyric_offset_ms),
+            show_album_card=bool(data.get("show_album_card", defaults.show_album_card)),
         )

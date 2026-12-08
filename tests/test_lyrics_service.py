@@ -8,10 +8,13 @@ import pytest
 import requests
 
 from constellation.services.lyrics_service import (
+    LyricsResult,
     LyricsService,
     current_line,
     fetch_lrc,
+    fetch_lyrics_bundle,
     parse_lrc,
+    parse_plain_lyrics,
 )
 
 
@@ -92,3 +95,85 @@ class TestFetchLrcSecurity:
         )
         monkeypatch.setattr("constellation.services.lyrics_service._SESSION.get", lambda *a, **kw: big)
         assert LyricsService().get_lines("t1", "Track", "Artist", 180) == []
+
+
+class TestPlainLyricsAndBundle:
+    def test_parse_plain_lyrics_distributes_lines_and_words(self):
+        lines = parse_plain_lyrics("First line here\n\nSecond line\nThird", duration_sec=20)
+        assert len(lines) == 3
+        assert lines[0].start_ms == 500
+        assert lines[-1].end_ms == 19500
+        for line in lines:
+            assert line.start_ms < line.end_ms
+            assert line.words[0].start_ms >= line.start_ms
+            assert line.words[-1].end_ms <= line.end_ms
+            for word in line.words:
+                assert word.start_ms < word.end_ms
+        assert current_line(lines, 500) is lines[0]
+        assert parse_plain_lyrics("   \n\n  ") == []
+
+    def test_parse_plain_lyrics_uses_minimum_line_budget_when_duration_missing(self):
+        lines = parse_plain_lyrics("Alpha\nBeta\nGamma", duration_sec=None)
+        assert len(lines) == 3
+        # total_ms = max(0, 3 * 4000) = 12000 -> [500, 11500]
+        assert lines[0].start_ms == 500
+        assert lines[-1].end_ms == 11500
+
+    def test_fetch_lyrics_bundle_picks_closest_duration_and_handles_plain_instrumental(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        payload = [
+            {
+                "duration": 240,
+                "syncedLyrics": "[00:01.00]Wrong match",
+                "plainLyrics": "Wrong match",
+                "instrumental": False,
+            },
+            {
+                "duration": 181,
+                "syncedLyrics": None,
+                "plainLyrics": "Line one\nLine two",
+                "instrumental": False,
+            },
+        ]
+        monkeypatch.setattr(
+            "constellation.services.lyrics_service._SESSION.get",
+            lambda *a, **kw: _FakeResponse(payload),
+        )
+        synced, plain, instrumental = fetch_lyrics_bundle("Track", "Artist", 180)
+        assert synced is None
+        assert plain == "Line one\nLine two"
+        assert instrumental is False
+        assert fetch_lrc("Track", "Artist", 180) is None
+
+    def test_lyrics_service_fallback_instrumental_and_caching(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        calls = 0
+
+        def fake_get(*_a, **_kw):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return _FakeResponse(
+                    [{"duration": 100, "syncedLyrics": None, "plainLyrics": "Hello world\nAgain", "instrumental": False}]
+                )
+            return _FakeResponse(
+                [{"duration": 100, "syncedLyrics": None, "plainLyrics": None, "instrumental": True}]
+            )
+
+        monkeypatch.setattr("constellation.services.lyrics_service._SESSION.get", fake_get)
+        svc = LyricsService()
+
+        plain_res = svc.get_lyrics("id_plain", "Song A", "Artist", 100)
+        assert isinstance(plain_res, LyricsResult)
+        assert plain_res.is_synced is False
+        assert plain_res.is_instrumental is False
+        assert len(plain_res.lines) == 2
+        # Cached hit should not make a second HTTP request, and get_lines stays compatible.
+        assert svc.get_lines("id_plain", "Song A", "Artist", 100) == plain_res.lines
+        assert calls == 1
+
+        inst_res = svc.get_lyrics("id_inst", "Song B", "Artist", 100)
+        assert inst_res.lines == []
+        assert inst_res.is_instrumental is True
