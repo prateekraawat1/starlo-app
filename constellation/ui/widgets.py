@@ -337,41 +337,55 @@ class MiniPreviewWidget(QWidget):
 
             painter.restore()
         elif self._settings.animation_id == "karaoke_flow":
-            past_font = QFont("Segoe UI Variable", max(9, int(round(10.5 * font_scale))), QFont.DemiBold)
-            active_font = QFont("Segoe UI Variable", max(12, int(round(14.5 * font_scale))), QFont.Bold)
-            next_font = QFont("Segoe UI Variable", max(9, int(round(10.8 * font_scale))), QFont.DemiBold)
+            wash = QRadialGradient(QPointF(w * 0.28, h * 0.38), max(w, h) * 0.68)
+            wash.setColorAt(0.0, QColor(c_primary.red(), c_primary.green(), c_primary.blue(), int(95 * bg_alpha / 255)))
+            wash.setColorAt(0.6, QColor(c_secondary.red(), c_secondary.green(), c_secondary.blue(), int(42 * bg_alpha / 255)))
+            wash.setColorAt(1.0, QColor(10, 12, 20, bg_alpha))
+            painter.fillRect(self.rect(), wash)
+
+            col_left = w * 0.14
+            # Mini Spotify/Instagram header badge
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(c_primary.red(), c_primary.green(), c_primary.blue(), 190))
+            painter.drawRoundedRect(QRectF(col_left, 16, 22, 22), 5.0, 5.0)
+            hdr_font = QFont("Segoe UI Variable", 8, QFont.Bold)
+            sub_font = QFont("Segoe UI Variable", 7, QFont.Medium)
+            painter.setFont(hdr_font)
+            painter.setPen(QColor(255, 255, 255, 235))
+            painter.drawText(QRectF(col_left + 28, 15, 180, 12), Qt.AlignLeft | Qt.AlignVCenter, "Midnight City")
+            painter.setFont(sub_font)
+            painter.setPen(QColor(255, 255, 255, 145))
+            painter.drawText(QRectF(col_left + 28, 27, 180, 11), Qt.AlignLeft | Qt.AlignVCenter, "M83")
+
+            past_font = QFont("Segoe UI Variable", max(9, int(round(10.0 * font_scale))), QFont.DemiBold)
+            active_font = QFont("Segoe UI Variable", max(11, int(round(13.5 * font_scale))), QFont.Bold)
+            next_font = QFont("Segoe UI Variable", max(9, int(round(10.5 * font_scale))), QFont.DemiBold)
 
             painter.setFont(past_font)
-            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 100))
-            painter.drawText(QRectF(20, h * 0.16, w - 40, 26), Qt.AlignCenter, "Hold on just a moment")
+            painter.setPen(QColor(255, 255, 255, 78))
+            painter.drawText(QRectF(col_left, h * 0.30, w - col_left - 20, 22), Qt.AlignLeft | Qt.AlignVCenter, "Hold on just a moment")
 
-            halo = QRadialGradient(QPointF(w * 0.5, h * 0.49), w * 0.36)
-            halo.setColorAt(0.0, QColor(c_star.red(), c_star.green(), c_star.blue(), 38))
-            halo.setColorAt(1.0, QColor(c_star.red(), c_star.green(), c_star.blue(), 0))
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(halo)
-            painter.drawEllipse(QPointF(w * 0.5, h * 0.49), w * 0.36, 26.0)
-
-            active_text = "Wait another minute"
+            words = ("Wait", "another", "minute")
+            active_word = min(2, int(self._phase_ms / 1600.0))
             painter.setFont(active_font)
             fm = painter.fontMetrics()
-            total_w = fm.horizontalAdvance(active_text)
-            row_left = w * 0.5 - total_w * 0.5
-            cy = h * 0.49 + (fm.ascent() - fm.height() * 0.5)
-            sweep_frac = (self._phase_ms % 2400) / 2400.0
-
-            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 110))
-            painter.drawText(QPointF(row_left, cy), active_text)
-
-            painter.save()
-            painter.setClipRect(QRectF(row_left - 2.0, h * 0.49 - fm.height() * 0.7, total_w * sweep_frac + 4.0, fm.height() * 1.4))
-            painter.setPen(QColor(246, 249, 255))
-            painter.drawText(QPointF(row_left, cy), active_text)
-            painter.restore()
+            space_w = fm.horizontalAdvance(" ")
+            cx = col_left
+            cy = h * 0.56
+            for idx, wd in enumerate(words):
+                ww = fm.horizontalAdvance(wd)
+                if idx < active_word:
+                    painter.setPen(QColor(255, 255, 255, 250))
+                elif idx == active_word:
+                    painter.setPen(c_star)
+                else:
+                    painter.setPen(QColor(255, 255, 255, 96))
+                painter.drawText(QPointF(cx, cy), wd)
+                cx += ww + space_w
 
             painter.setFont(next_font)
-            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 145))
-            painter.drawText(QRectF(20, h * 0.69, w - 40, 26), Qt.AlignCenter, "Underneath the neon sky")
+            painter.setPen(QColor(255, 255, 255, 138))
+            painter.drawText(QRectF(col_left, h * 0.69, w - col_left - 20, 22), Qt.AlignLeft | Qt.AlignVCenter, "Underneath the neon sky")
         elif self._settings.animation_id == "minimal_subtitles":
             cap_w = min(w - 48.0, max(220.0, w * 0.72))
             cap_h = 46.0
