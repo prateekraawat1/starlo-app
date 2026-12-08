@@ -130,6 +130,14 @@ BORDER_MODES: Tuple[Tuple[str, str], ...] = (
     ("off", "Off"),
 )
 
+BEAT_VISUALIZER_MODES: Tuple[Tuple[str, str], ...] = (
+    ("off", "Off"),
+    ("border_bars", "Border Equalizer"),
+    ("center_halo", "Center Pulse Rings"),
+    ("center_wave", "Center Horizon Wave"),
+    ("radial_orbit", "Radial Beat Orbit"),
+)
+
 STARLIGHT_SPEEDS: Tuple[Tuple[str, str], ...] = (
     ("relaxed", "Relaxed"),
     ("balanced", "Balanced"),

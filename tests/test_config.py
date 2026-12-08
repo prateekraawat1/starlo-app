@@ -29,6 +29,7 @@ class TestAppearanceSettings:
                 "line_color_hex": "#abcdef",
                 "animation_id": "unknown_mode",
                 "border_mode": "invalid_border",
+                "beat_visualizer_mode": "invalid_vis",
                 "starlight_speed": "warp",
                 "font_scale": "giant",
             }
@@ -42,6 +43,7 @@ class TestAppearanceSettings:
         assert settings.line_color_hex == "#abcdef"
         assert settings.animation_id == defaults.animation_id
         assert settings.border_mode == defaults.border_mode
+        assert settings.beat_visualizer_mode == defaults.beat_visualizer_mode
         assert settings.starlight_speed == defaults.starlight_speed
         assert settings.font_scale == defaults.font_scale
 

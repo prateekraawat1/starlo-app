@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from constellation.config.models import AppearanceSettings
+from constellation.ui.beat_visualizer import BeatVisualizerRenderer
 from constellation.ui.themes import (
     contrast_text_color,
     contrast_text_hex,
@@ -184,6 +185,7 @@ class MiniPreviewWidget(QWidget):
     def __init__(self, settings: AppearanceSettings, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self._settings = settings
+        self._beat_visualizer = BeatVisualizerRenderer(settings)
         self._phase_ms = 0
         self.setFixedHeight(172)
         self.setAccessibleName("Live Overlay Preview")
@@ -193,6 +195,7 @@ class MiniPreviewWidget(QWidget):
 
     def set_settings(self, settings: AppearanceSettings) -> None:
         self._settings = settings
+        self._beat_visualizer.set_appearance(settings)
         self.update()
 
     def set_active(self, active: bool) -> None:
@@ -288,6 +291,8 @@ class MiniPreviewWidget(QWidget):
             painter.setPen(QPen(QBrush(rim), 2.0))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(QRectF(1.5, 1.5, w - 3, h - 3), 13.5, 13.5)
+
+        self._beat_visualizer.draw(painter, w, h, None, self._phase_ms + 1200, self._settings)
 
         font_scale = self._font_scale_factor()
 

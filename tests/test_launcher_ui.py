@@ -152,6 +152,8 @@ class TestLauncherWindow:
         assert win.lyric_offset_val_lbl.text() == "-0.25s"
         assert win.lyric_offset_val_lbl.minimumWidth() >= 36
         assert win.auto_fade_combo.currentData() == 0
+        assert win.beat_vis_combo.accessibleName() == "Beats Visualizer"
+        assert win.beat_vis_combo.currentData() == "off"
         assert win.display_combo.count() >= 1
         assert win.display_combo.currentData() == 0
         assert win.customize_scroll.maximumHeight() <= 540
@@ -168,6 +170,9 @@ class TestLauncherWindow:
         fade_15_idx = win.auto_fade_combo.findData(15)
         assert fade_15_idx >= 0
         win.auto_fade_combo.setCurrentIndex(fade_15_idx)
+        vis_idx = win.beat_vis_combo.findData("center_wave")
+        assert vis_idx >= 0
+        win.beat_vis_combo.setCurrentIndex(vis_idx)
 
         latest = emitted[-1]
         assert latest.album_sync_colors is False
@@ -175,6 +180,8 @@ class TestLauncherWindow:
         assert latest.lyric_offset_ms == 350
         assert win.lyric_offset_val_lbl.text() == "+0.35s"
         assert latest.auto_fade_paused_sec == 15
+        assert latest.beat_visualizer_mode == "center_wave"
+        assert "Center Horizon Wave" in win.active_style_summary.text()
 
         # Preset selection preserves new customize controls
         win._apply_preset("aurora_mint")

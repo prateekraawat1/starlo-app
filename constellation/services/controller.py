@@ -183,6 +183,13 @@ class AppController(QObject):
         self.apply_settings(updated)
         self._launcher.apply_external_settings(updated)
 
+    def _on_quick_beat_visualizer_selected(self, mode_id: str) -> None:
+        updated = AppearanceSettings.from_dict(
+            {**self._settings.to_dict(), "beat_visualizer_mode": mode_id}
+        )
+        self.apply_settings(updated)
+        self._launcher.apply_external_settings(updated)
+
     def _sync_overlay_album_palette(self) -> None:
         if self._overlay is None:
             return
@@ -257,6 +264,7 @@ class AppController(QObject):
             self._sync_overlay_album_palette()
         if self._control_pill is not None:
             self._control_pill.set_current_animation(settings.animation_id)
+            self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
             self._control_pill.set_target_screen(settings.target_screen_index)
             if self._control_pill.isVisible():
                 self._control_pill.raise_()
@@ -300,9 +308,12 @@ class AppController(QObject):
                 on_settings=self.show_launcher,
                 on_animation_selected=self._on_quick_animation_selected,
                 current_animation_id=settings.animation_id,
+                on_beat_visualizer_selected=self._on_quick_beat_visualizer_selected,
+                current_beat_visualizer_mode=settings.beat_visualizer_mode,
             )
         else:
             self._control_pill.set_current_animation(settings.animation_id)
+            self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
         self._control_pill.set_target_screen(settings.target_screen_index)
         self._control_pill.show()
         self._control_pill.raise_()

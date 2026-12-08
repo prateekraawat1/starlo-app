@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
 from constellation.ui.beat_glow import BeatGlowRenderer
+from constellation.ui.beat_visualizer import BeatVisualizerRenderer
 from constellation.ui.palette import extract_album_palette
 from constellation.ui.themes import (
     THEME_PRESETS,
@@ -295,3 +296,80 @@ class TestBeatGlowAndPalette:
         hex_re = re.compile(r"^#[0-9a-fA-F]{6}$")
         for col in palette:
             assert hex_re.match(col)
+
+
+class TestBeatVisualizer:
+    def test_band_levels_bounded_and_responsive(self):
+        vis = BeatVisualizerRenderer(AppearanceSettings())
+        vis.set_tempo_bpm(128.0)
+        line = Line(
+            words=[Word("feel", 1000, 1400), Word("beat", 1400, 1900)],
+            start_ms=1000,
+            end_ms=1900,
+        )
+        bands = vis.compute_band_levels(24, line, 1500, "snappy")
+        assert len(bands) == 24
+        assert all(0.08 <= b <= 1.0 for b in bands)
+        assert vis.compute_band_levels(0, line, 1500) == []
+
+    @pytest.mark.parametrize(
+        "vis_mode",
+        ["border_bars", "center_halo", "center_wave", "radial_orbit"],
+    )
+    def test_overlay_renders_beat_visualizer_with_border_hue(self, qapp, vis_mode: str):
+        settings = AppearanceSettings(
+            animation_id="constellation",
+            border_mode="corner_roam",
+            beat_visualizer_mode=vis_mode,
+        )
+        overlay = ConstellationOverlay(settings)
+        overlay.resize(640, 360)
+        line = Line(words=[Word("Stay", 1000, 1800)], start_ms=1000, end_ms=1800)
+        overlay.set_lines([line])
+        overlay.set_state(line, 1300)
+
+        canvas = QImage(640, 360, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        assert not canvas.isNull()
+        assert canvas.pixelColor(320, 180).alpha() > 0
+        overlay.close()
+
+    @pytest.mark.parametrize(
+        "vis_mode",
+        ["border_bars", "center_halo", "center_wave", "radial_orbit"],
+    )
+    def test_mini_preview_renders_beat_visualizer_modes(self, qapp, vis_mode: str):
+        preview = MiniPreviewWidget(
+            AppearanceSettings(
+                animation_id="constellation",
+                border_mode="corner_roam",
+                beat_visualizer_mode=vis_mode,
+            )
+        )
+        preview.resize(580, 172)
+        img = QImage(580, 172, QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        preview.render(img)
+        assert not img.isNull()
+        preview.close()
+
+    def test_control_pill_beat_visualizer_submenu_syncs(self, qapp):
+        selected = []
+        pill = OverlayControlPill(
+            on_exit=lambda: None,
+            on_settings=lambda: None,
+            on_animation_selected=lambda _id: None,
+            on_beat_visualizer_selected=selected.append,
+            current_beat_visualizer_mode="center_halo",
+        )
+        assert pill._beat_vis_actions["center_halo"].isChecked() is True
+        assert pill._beat_vis_actions["border_bars"].isChecked() is False
+
+        pill.set_current_beat_visualizer("radial_orbit")
+        assert pill._beat_vis_actions["radial_orbit"].isChecked() is True
+        assert pill._beat_vis_actions["center_halo"].isChecked() is False
+
+        pill._beat_vis_actions["border_bars"].trigger()
+        assert selected == ["border_bars"]
+        pill.close()

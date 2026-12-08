@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
 from constellation.ui.beat_glow import BeatGlowRenderer
+from constellation.ui.beat_visualizer import BeatVisualizerRenderer
 from constellation.ui.control_pill import OverlayControlPill
 from constellation.ui.themes import (
     contrast_text_color,
@@ -74,6 +75,7 @@ class ConstellationOverlay(QWidget):
         self._sync_screen_geometry()
 
         self._beat_glow = BeatGlowRenderer(self._settings)
+        self._beat_visualizer = BeatVisualizerRenderer(self._settings)
         self._line: Optional[Line] = None
         self._all_lines: List[Line] = []
         self._prev_line: Optional[Line] = None
@@ -209,6 +211,7 @@ class ConstellationOverlay(QWidget):
             self._sync_screen_geometry()
         eff = self._effective_settings()
         self._beat_glow.set_appearance(eff)
+        self._beat_visualizer.set_appearance(eff)
         self._sync_cached_theme()
         self.update()
 
@@ -217,7 +220,9 @@ class ConstellationOverlay(QWidget):
         self._all_lines = list(lines)
         self._karaoke_wrap_cache.clear()
         self._karaoke_scroll_pos = 0.0
-        self._beat_glow.set_tempo_bpm(BeatGlowRenderer.estimate_tempo_bpm(self._all_lines))
+        bpm = BeatGlowRenderer.estimate_tempo_bpm(self._all_lines)
+        self._beat_glow.set_tempo_bpm(bpm)
+        self._beat_visualizer.set_tempo_bpm(bpm)
         self.update()
 
     def set_track_info(
@@ -243,6 +248,7 @@ class ConstellationOverlay(QWidget):
         self._album_palette_override = palette
         eff = self._effective_settings()
         self._beat_glow.set_appearance(eff)
+        self._beat_visualizer.set_appearance(eff)
         self._sync_cached_theme()
         self.update()
 
@@ -429,6 +435,11 @@ class ConstellationOverlay(QWidget):
             for p in points
         ]
 
+    def _draw_beat_layers(self, painter: QPainter, w: int, h: int) -> None:
+        eff = self._effective_settings()
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, eff)
+        self._beat_visualizer.draw(painter, w, h, self._line, self._progress_ms, eff)
+
     def _speed_params(self, span: int) -> int:
         mode = self._settings.starlight_speed
         if mode == "relaxed":
@@ -498,7 +509,7 @@ class ConstellationOverlay(QWidget):
 
         painter.drawPixmap(0, 0, self._ensure_bg_stars_pixmap(w, h, bg_alpha))
 
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+        self._draw_beat_layers(painter, w, h)
 
         self._draw_constellation_fade_out(painter)
 
@@ -872,7 +883,7 @@ class ConstellationOverlay(QWidget):
         ambient.setColorAt(1.0, QColor(10, 10, 14, 0))
         painter.fillRect(self.rect(), ambient)
 
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+        self._draw_beat_layers(painter, w, h)
 
         if self._line and self._line.words:
             self._draw_kinetic_line(
@@ -1109,7 +1120,7 @@ class ConstellationOverlay(QWidget):
         vignette.setColorAt(1.0, QColor(4, 5, 10, int(155 * bg_opacity)))
         painter.fillRect(self.rect(), vignette)
 
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+        self._draw_beat_layers(painter, w, h)
 
         if self._prev_line is not None and self._prev_line is not self._line:
             handoff_ms = self._progress_ms - self._prev_line_fade_start_ms
@@ -1336,7 +1347,7 @@ class ConstellationOverlay(QWidget):
         vignette.setColorAt(1.0, QColor(4, 6, 12, int(135 * bg_opacity)))
         painter.fillRect(self.rect(), vignette)
 
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+        self._draw_beat_layers(painter, w, h)
 
         col_w = min(840.0, max(320.0, w * 0.66))
         col_left = max(56.0, (w - col_w) * 0.44)
@@ -1460,7 +1471,7 @@ class ConstellationOverlay(QWidget):
     def _render_minimal_subtitles_mode(self, painter: QPainter) -> None:
         w, h = self.width(), self.height()
         # Keep the center of the screen completely clear; only draw perimeter Beat Glow.
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+        self._draw_beat_layers(painter, w, h)
 
         if not self._line or not self._line.words:
             if self._is_instrumental and not self._all_lines:

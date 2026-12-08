@@ -31,6 +31,23 @@ def _blend_colors(c0: QColor, c1: QColor, frac: float) -> Tuple[int, int, int]:
     )
 
 
+def compute_beat_pulse(
+    line: Optional[Line], progress_ms: int, tempo_bpm: float
+) -> float:
+    """Compute a normalized [0.0, 1.0] beat pulse from adaptive BPM and word onsets."""
+    t_sec = progress_ms / 1000.0
+    period = 60.0 / max(64.0, min(152.0, tempo_bpm))
+    steady = (math.sin(t_sec * math.tau / period) + 1.0) * 0.5
+    onset_boost = 0.0
+    if line:
+        for word in line.words:
+            if word.start_ms <= progress_ms:
+                elapsed = progress_ms - word.start_ms
+                if elapsed < 360:
+                    onset_boost = max(onset_boost, math.exp(-elapsed / 140.0))
+    return min(1.0, 0.42 * steady + 0.68 * onset_boost)
+
+
 class BeatGlowRenderer:
     """Maintains smooth perimeter lobe motion and renders the Beat Glow border."""
 
@@ -187,17 +204,7 @@ class BeatGlowRenderer:
         return _blend_colors(palette[idx], palette[nxt], scaled - int(scaled))
 
     def _compute_beat_pulse(self, line: Optional[Line], progress_ms: int) -> float:
-        t_sec = progress_ms / 1000.0
-        period = 60.0 / max(64.0, min(152.0, self._tempo_bpm))
-        steady = (math.sin(t_sec * math.tau / period) + 1.0) * 0.5
-        onset_boost = 0.0
-        if line:
-            for word in line.words:
-                if word.start_ms <= progress_ms:
-                    elapsed = progress_ms - word.start_ms
-                    if elapsed < 360:
-                        onset_boost = max(onset_boost, math.exp(-elapsed / 140.0))
-        return min(1.0, 0.42 * steady + 0.68 * onset_boost)
+        return compute_beat_pulse(line, progress_ms, self._tempo_bpm)
 
     @staticmethod
     def _rect_perimeter_point(s: float, w: int, h: int) -> QPointF:

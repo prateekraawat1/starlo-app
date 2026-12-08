@@ -19,6 +19,13 @@ VALID_ANIMATION_IDS = frozenset({
     "minimal_subtitles",
 })
 VALID_BORDER_MODES = frozenset({"corner_roam", "perimeter_sweep", "off"})
+VALID_BEAT_VISUALIZER_MODES = frozenset({
+    "off",
+    "border_bars",
+    "center_halo",
+    "center_wave",
+    "radial_orbit",
+})
 VALID_STARLIGHT_SPEEDS = frozenset({"relaxed", "balanced", "snappy"})
 VALID_FONT_SCALES = frozenset({"compact", "standard", "large"})
 VALID_AUTO_FADE_SECONDS = frozenset({0, 15, 30, 60})
@@ -150,6 +157,7 @@ class AppearanceSettings:
     line_color_hex: str = "#769ce8"
     animation_id: str = "constellation"
     border_mode: str = "corner_roam"   # "corner_roam" | "perimeter_sweep" | "off"
+    beat_visualizer_mode: str = "off"  # "off" | "border_bars" | "center_halo" | "center_wave" | "radial_orbit"
     starlight_speed: str = "balanced"   # "relaxed" | "balanced" | "snappy"
     glow_intensity: int = 85            # 20..100
     background_opacity: int = 94        # 35..100
@@ -176,6 +184,11 @@ class AppearanceSettings:
             line_color_hex=_valid_hex(data.get("line_color_hex"), defaults.line_color_hex),
             animation_id=_valid_choice(data.get("animation_id"), VALID_ANIMATION_IDS, defaults.animation_id),
             border_mode=_valid_choice(data.get("border_mode"), VALID_BORDER_MODES, defaults.border_mode),
+            beat_visualizer_mode=_valid_choice(
+                data.get("beat_visualizer_mode"),
+                VALID_BEAT_VISUALIZER_MODES,
+                defaults.beat_visualizer_mode,
+            ),
             starlight_speed=_valid_choice(data.get("starlight_speed"), VALID_STARLIGHT_SPEEDS, defaults.starlight_speed),
             glow_intensity=_clamped_int(data.get("glow_intensity"), 20, 100, defaults.glow_intensity),
             background_opacity=_clamped_int(data.get("background_opacity"), 35, 100, defaults.background_opacity),

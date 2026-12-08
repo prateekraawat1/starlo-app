@@ -44,6 +44,7 @@ from constellation.ui.themes import (
     ANIMATION_BY_ID,
     ANIMATION_OPTIONS,
     AUTO_FADE_OPTIONS,
+    BEAT_VISUALIZER_MODES,
     BORDER_MODES,
     FONT_SCALES,
     STARLIGHT_SPEEDS,
@@ -616,9 +617,13 @@ class LauncherWindow(QWidget):
         self.anim_combo = self._make_combo(
             [(opt.id, opt.name) for opt in ANIMATION_OPTIONS], "Lyric Animation", 156
         )
-        self.border_mode_combo = self._make_combo(BORDER_MODES, "Border Hue Style", 148)
-        self.speed_combo = self._make_combo(STARLIGHT_SPEEDS, "Starlight Speed", 156)
-        self.scale_combo = self._make_combo(FONT_SCALES, "Lyric Size", 148)
+        self.beat_vis_combo = self._make_combo(BEAT_VISUALIZER_MODES, "Beats Visualizer", 148)
+        self.beat_vis_combo.setToolTip(
+            "Add a beat-reactive equalizer or center pulse alongside Border Hue"
+        )
+        self.border_mode_combo = self._make_combo(BORDER_MODES, "Border Hue Style", 156)
+        self.speed_combo = self._make_combo(STARLIGHT_SPEEDS, "Starlight Speed", 148)
+        self.scale_combo = self._make_combo(FONT_SCALES, "Lyric Size", 156)
         self.display_combo = self._make_combo([], "Target Display", 156)
         self.display_combo.setToolTip("Select which display shows the Verse overlay")
         self.refresh_screens()
@@ -628,9 +633,9 @@ class LauncherWindow(QWidget):
         )
 
         for r, (l_txt, combo, r_txt, combo2) in enumerate((
-            ("Lyric Animation", self.anim_combo, "Border Hue Style", self.border_mode_combo),
-            ("Starlight Speed", self.speed_combo, "Lyric Size", self.scale_combo),
-            ("Display", self.display_combo, "Pause Fade", self.auto_fade_combo),
+            ("Lyric Animation", self.anim_combo, "Beats Visualizer", self.beat_vis_combo),
+            ("Border Hue Style", self.border_mode_combo, "Starlight Speed", self.speed_combo),
+            ("Lyric Size", self.scale_combo, "Pause Fade", self.auto_fade_combo),
         )):
             lbl1 = QLabel(l_txt)
             lbl1.setObjectName("FieldLabel")
@@ -640,6 +645,11 @@ class LauncherWindow(QWidget):
             anim_grid.addWidget(combo, r, 1)
             anim_grid.addWidget(lbl2, r, 2)
             anim_grid.addWidget(combo2, r, 3)
+
+        disp_lbl = QLabel("Display")
+        disp_lbl.setObjectName("FieldLabel")
+        anim_grid.addWidget(disp_lbl, 3, 0)
+        anim_grid.addWidget(self.display_combo, 3, 1, 1, 3)
 
         self.glow_slider = QSlider(Qt.Horizontal)
         self.glow_slider.setObjectName("GlassSlider")
@@ -665,19 +675,19 @@ class LauncherWindow(QWidget):
 
         g_lbl = QLabel("Glow Intensity")
         g_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(g_lbl, 3, 0)
+        anim_grid.addWidget(g_lbl, 4, 0)
         glow_box = QHBoxLayout()
         glow_box.addWidget(self.glow_slider, 1)
         glow_box.addWidget(self.glow_val_lbl)
-        anim_grid.addLayout(glow_box, 3, 1)
+        anim_grid.addLayout(glow_box, 4, 1)
 
         o_lbl = QLabel("Backdrop Opacity")
         o_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(o_lbl, 3, 2)
+        anim_grid.addWidget(o_lbl, 4, 2)
         op_box = QHBoxLayout()
         op_box.addWidget(self.opacity_slider, 1)
         op_box.addWidget(self.opacity_val_lbl)
-        anim_grid.addLayout(op_box, 3, 3)
+        anim_grid.addLayout(op_box, 4, 3)
 
         self.lyric_offset_slider = QSlider(Qt.Horizontal)
         self.lyric_offset_slider.setObjectName("GlassSlider")
@@ -694,11 +704,11 @@ class LauncherWindow(QWidget):
 
         sync_lbl = QLabel("Lyric Sync")
         sync_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(sync_lbl, 4, 0)
+        anim_grid.addWidget(sync_lbl, 5, 0)
         sync_box = QHBoxLayout()
         sync_box.addWidget(self.lyric_offset_slider, 1)
         sync_box.addWidget(self.lyric_offset_val_lbl)
-        anim_grid.addLayout(sync_box, 4, 1, 1, 3)
+        anim_grid.addLayout(sync_box, 5, 1, 1, 3)
 
         toggles_row = QHBoxLayout()
         toggles_row.setSpacing(18)
@@ -724,7 +734,7 @@ class LauncherWindow(QWidget):
         toggles_row.addWidget(self.album_sync_check)
         toggles_row.addWidget(self.show_album_card_check)
         toggles_row.addStretch(1)
-        anim_grid.addLayout(toggles_row, 5, 0, 1, 4)
+        anim_grid.addLayout(toggles_row, 6, 0, 1, 4)
 
         layout.addWidget(anim_card)
 
@@ -847,6 +857,7 @@ class LauncherWindow(QWidget):
         self.line_swatch.set_color_hex(settings.line_color_hex)
 
         self._select_combo_data(self.anim_combo, settings.animation_id)
+        self._select_combo_data(self.beat_vis_combo, settings.beat_visualizer_mode)
         self._select_combo_data(self.border_mode_combo, settings.border_mode)
         self._select_combo_data(self.speed_combo, settings.starlight_speed)
         self._select_combo_data(self.scale_combo, settings.font_scale)
@@ -883,7 +894,11 @@ class LauncherWindow(QWidget):
             theme_name = custom.name
         else:
             theme_name = "Custom Colors"
-        self.active_style_summary.setText(f"{anim_name} · {theme_name} (editable live while playing)")
+        vis_label = dict(BEAT_VISUALIZER_MODES).get(settings.beat_visualizer_mode, "Off")
+        vis_part = f" + {vis_label}" if settings.beat_visualizer_mode != "off" else ""
+        self.active_style_summary.setText(
+            f"{anim_name}{vis_part} · {theme_name} (editable live while playing)"
+        )
 
     def set_overlay_running(self, running: bool) -> None:
         self._overlay_running = running
@@ -950,6 +965,7 @@ class LauncherWindow(QWidget):
             line_color_hex=line_color_hex,
             animation_id=self.anim_combo.currentData() or "constellation",
             border_mode=self.border_mode_combo.currentData() or "corner_roam",
+            beat_visualizer_mode=self.beat_vis_combo.currentData() or "off",
             starlight_speed=self.speed_combo.currentData() or "balanced",
             glow_intensity=self.glow_slider.value(),
             background_opacity=self.opacity_slider.value(),

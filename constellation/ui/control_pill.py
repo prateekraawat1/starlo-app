@@ -4,10 +4,10 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QAction, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
 
-from constellation.ui.themes import ANIMATION_BY_ID, ANIMATION_OPTIONS
+from constellation.ui.themes import ANIMATION_BY_ID, ANIMATION_OPTIONS, BEAT_VISUALIZER_MODES
 
 
 class OverlayControlPill(QWidget):
@@ -19,6 +19,8 @@ class OverlayControlPill(QWidget):
         on_settings: Optional[Callable[[], None]] = None,
         on_animation_selected: Optional[Callable[[str], None]] = None,
         current_animation_id: str = "constellation",
+        on_beat_visualizer_selected: Optional[Callable[[str], None]] = None,
+        current_beat_visualizer_mode: str = "off",
     ):
         super().__init__()
         self.setWindowFlags(
@@ -58,25 +60,38 @@ class OverlayControlPill(QWidget):
         )
 
         self._mode_btn: Optional[QPushButton] = None
+        self._beat_vis_actions: dict[str, QAction] = {}
         if on_animation_selected is not None:
             mode_btn = QPushButton()
             mode_btn.setToolTip("Switch Lyric Animation Style")
             mode_btn.setAccessibleName("Switch Lyric Animation Style")
             mode_btn.setCursor(Qt.PointingHandCursor)
             mode_btn.setStyleSheet(pill_btn_qss)
-            menu = QMenu(mode_btn)
-            menu.setStyleSheet(
+            menu_qss = (
                 'QMenu { background: rgba(20, 23, 34, 245); color: #eef3ff; '
                 'border: 1px solid rgba(255, 255, 255, 36); border-radius: 10px; padding: 5px; '
                 'font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
                 'QMenu::item { padding: 7px 14px; border-radius: 7px; } '
                 'QMenu::item:selected { background: rgba(58, 134, 255, 150); }'
             )
+            menu = QMenu(mode_btn)
+            menu.setStyleSheet(menu_qss)
             for opt in ANIMATION_OPTIONS:
                 act = menu.addAction(opt.name)
                 act.triggered.connect(
                     lambda _checked=False, aid=opt.id: on_animation_selected(aid)
                 )
+            if on_beat_visualizer_selected is not None:
+                menu.addSeparator()
+                vis_menu = menu.addMenu("Beats Visualizer")
+                vis_menu.setStyleSheet(menu_qss)
+                for mode_id, mode_label in BEAT_VISUALIZER_MODES:
+                    v_act = vis_menu.addAction(mode_label)
+                    v_act.setCheckable(True)
+                    v_act.triggered.connect(
+                        lambda _checked=False, vid=mode_id: on_beat_visualizer_selected(vid)
+                    )
+                    self._beat_vis_actions[mode_id] = v_act
             menu.aboutToShow.connect(self._on_menu_about_to_show)
             menu.aboutToHide.connect(self._on_menu_about_to_hide)
             mode_btn.setMenu(menu)
@@ -84,6 +99,7 @@ class OverlayControlPill(QWidget):
             self._mode_btn = mode_btn
             self._collapsible_buttons.append(mode_btn)
             self.set_current_animation(current_animation_id)
+            self.set_current_beat_visualizer(current_beat_visualizer_mode)
 
         if on_settings is not None:
             settings_btn = QPushButton("Settings")
@@ -192,6 +208,10 @@ class OverlayControlPill(QWidget):
             self._mode_btn.setText(f"{label} ▾")
             self._mode_btn.setAccessibleName(f"Lyric style: {label}")
             self._reposition()
+
+    def set_current_beat_visualizer(self, mode_id: str) -> None:
+        for key, act in self._beat_vis_actions.items():
+            act.setChecked(key == mode_id)
 
     def showEvent(self, event) -> None:
         self._reposition()
