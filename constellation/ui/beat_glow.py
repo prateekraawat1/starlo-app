@@ -6,13 +6,21 @@ import random
 import statistics
 from typing import List, Optional, Tuple
 
-from PySide6.QtCore import Qt, QPointF
-from PySide6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import Qt, QPointF, QRectF
+from PySide6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen, QRadialGradient
 
 from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
 
-_RIM_STOP_COUNT = 48
+_RIM_STOP_COUNT = 36
+_RIM_TRIG: Tuple[Tuple[float, float, float], ...] = tuple(
+    (
+        i / _RIM_STOP_COUNT,
+        math.cos(-(i / _RIM_STOP_COUNT) * math.tau),
+        math.sin(-(i / _RIM_STOP_COUNT) * math.tau),
+    )
+    for i in range(_RIM_STOP_COUNT + 1)
+)
 
 
 def _blend_colors(c0: QColor, c1: QColor, frac: float) -> Tuple[int, int, int]:
@@ -240,7 +248,8 @@ class BeatGlowRenderer:
         painter.save()
         painter.setPen(Qt.NoPen)
 
-        lobe_angles_colors: List[Tuple[float, Tuple[int, int, int], float]] = []
+        # (cos(l_theta), sin(l_theta), (r, g, b), strength)
+        lobe_vectors: List[Tuple[float, float, Tuple[int, int, int], float]] = []
         long_base = max(w, h)
         short_base = min(w, h)
 
@@ -268,17 +277,18 @@ class BeatGlowRenderer:
             painter.drawEllipse(QPointF(0.0, 0.0), 1.0, 1.0)
             painter.restore()
 
-            lobe_theta = math.atan2(pt.y() - cy, pt.x() - cx)
-            lobe_angles_colors.append((lobe_theta, (r, g, b), 0.75 + 0.35 * beat))
+            dx = pt.x() - cx
+            dy = pt.y() - cy
+            dist = math.hypot(dx, dy) or 1.0
+            lobe_vectors.append((dx / dist, dy / dist, (r, g, b), 0.75 + 0.35 * beat))
 
         rim_grad = QConicalGradient(QPointF(cx, cy), 0.0)
-        for i in range(_RIM_STOP_COUNT + 1):
-            qt_pos = i / _RIM_STOP_COUNT
-            theta = -qt_pos * math.tau
+        for qt_pos, cos_t, sin_t in _RIM_TRIG:
             total_w = 0.0
             acc_r = acc_g = acc_b = 0.0
-            for l_theta, (lr, lg, lb), l_strength in lobe_angles_colors:
-                weight = (((math.cos(theta - l_theta) + 1.0) * 0.5) ** 4.5) * l_strength
+            for lx, ly, (lr, lg, lb), l_strength in lobe_vectors:
+                dot = cos_t * lx + sin_t * ly
+                weight = (((dot + 1.0) * 0.5) ** 4.5) * l_strength
                 total_w += weight
                 acc_r += lr * weight
                 acc_g += lg * weight
@@ -293,12 +303,9 @@ class BeatGlowRenderer:
                 rr, gg, bb, aa = 20, 90, 255, 0
             rim_grad.setColorAt(qt_pos, QColor(rr, gg, bb, aa))
 
-        rim_path = QPainterPath()
-        rim_path.addRect(0.75, 0.75, max(1.0, w - 1.5), max(1.0, h - 1.5))
-        rim_pen = QPen(QBrush(rim_grad), 2.2 + 1.0 * beat)
-        painter.setPen(rim_pen)
+        painter.setPen(QPen(QBrush(rim_grad), 2.2 + 1.0 * beat))
         painter.setBrush(Qt.NoBrush)
-        painter.drawPath(rim_path)
+        painter.drawRect(QRectF(0.75, 0.75, max(1.0, w - 1.5), max(1.0, h - 1.5)))
         painter.restore()
 
 

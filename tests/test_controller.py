@@ -154,3 +154,43 @@ def test_controller_custom_preset_save_delete_export_import(
     assert len(ctrl._custom_presets) == 1
     assert ctrl._custom_presets[0].name == "My Sunset"
     ctrl.shutdown()
+
+
+def test_controller_smooth_progress_slews_minor_poll_drift(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctrl = _make_controller(qapp, tmp_path, monkeypatch)
+    ctrl.launch_overlay(
+        SpotifyCredentials("cid_123456", "sec_123456", remember_credentials=False),
+        AppearanceSettings(auto_fade_paused_sec=0),
+    )
+
+    now = time.monotonic()
+    ctrl._on_playback_updated(
+        PlaybackState(
+            track_id="t3",
+            track_name="Smooth",
+            artist_name="Artist",
+            duration_ms=60000,
+            progress_ms=5000,
+            is_playing=True,
+            fetched_at=now,
+        )
+    )
+    baseline = ctrl._smooth_progress_ms
+    assert baseline is not None
+
+    # A 100ms network poll jitter should slew gently rather than snapping the full 100ms.
+    ctrl._on_playback_updated(
+        PlaybackState(
+            track_id="t3",
+            track_name="Smooth",
+            artist_name="Artist",
+            duration_ms=60000,
+            progress_ms=5100,
+            is_playing=True,
+            fetched_at=now,
+        )
+    )
+    assert baseline < ctrl._smooth_progress_ms < baseline + 60.0
+    ctrl.shutdown()

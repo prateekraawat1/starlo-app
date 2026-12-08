@@ -25,6 +25,7 @@ class OverlayControlPill(QWidget):
             Qt.Tool | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAccessibleName("Verse Overlay Controls")
         self.setWindowOpacity(1.0)
 
@@ -160,7 +161,7 @@ class OverlayControlPill(QWidget):
 
     def _on_idle_timeout(self) -> None:
         if not self._hovered and not self._menu_open:
-            self._animate_opacity(0.32)
+            self._animate_opacity(0.65)
 
     def _on_menu_about_to_show(self) -> None:
         self._menu_open = True
@@ -194,6 +195,7 @@ class OverlayControlPill(QWidget):
 
     def showEvent(self, event) -> None:
         self._reposition()
+        self.raise_()
         self.setWindowOpacity(1.0)
         if not self._hovered and not self._menu_open:
             self._leave_timer.start()

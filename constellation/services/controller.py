@@ -56,6 +56,8 @@ class AppController(QObject):
         self._last_track_id: Optional[str] = None
         self._paused_since: Optional[float] = None
         self._idle_fade: float = 1.0
+        self._smooth_progress_ms: Optional[float] = None
+        self._last_tick_mono: Optional[float] = None
 
         self._poll_worker: Optional[PlaybackSyncWorker] = None
         self._last_render_key: Optional[Tuple[Optional[int], int, float]] = None
@@ -255,6 +257,8 @@ class AppController(QObject):
         if self._control_pill is not None:
             self._control_pill.set_current_animation(settings.animation_id)
             self._control_pill.set_target_screen(settings.target_screen_index)
+            if self._control_pill.isVisible():
+                self._control_pill.raise_()
 
     def launch_overlay(
         self, creds: SpotifyCredentials, settings: AppearanceSettings
@@ -300,6 +304,7 @@ class AppController(QObject):
             self._control_pill.set_current_animation(settings.animation_id)
         self._control_pill.set_target_screen(settings.target_screen_index)
         self._control_pill.show()
+        self._control_pill.raise_()
         self._launcher.set_overlay_running(True)
 
         self._start_polling()
@@ -313,6 +318,8 @@ class AppController(QObject):
         self._last_render_key = None
         self._paused_since = None
         self._idle_fade = 1.0
+        self._smooth_progress_ms = None
+        self._last_tick_mono = None
         if self._control_pill is not None:
             self._control_pill.hide()
         if self._overlay is not None:
@@ -358,6 +365,8 @@ class AppController(QObject):
         self._last_render_key = None
         if state is None:
             self._paused_since = None
+            self._smooth_progress_ms = None
+            self._last_tick_mono = None
             self._idle_fade = 1.0
             if self._overlay is not None:
                 self._overlay.set_idle_fade(1.0)
@@ -373,8 +382,11 @@ class AppController(QObject):
         elif self._paused_since is None:
             self._paused_since = time.monotonic()
 
-        if state.track_id != self._last_track_id:
+        is_new_track = state.track_id != self._last_track_id
+        if is_new_track:
             self._last_track_id = state.track_id
+            self._smooth_progress_ms = float(SpotifyClient.estimated_progress_ms(state))
+            self._last_tick_mono = time.monotonic()
             self._is_synced = True
             self._is_instrumental = False
             self._launcher.set_now_playing_track(
@@ -384,6 +396,18 @@ class AppController(QObject):
                 self._overlay.set_track_info(
                     state.track_name, state.artist_name, True, False
                 )
+        else:
+            raw_est = float(SpotifyClient.estimated_progress_ms(state))
+            if self._smooth_progress_ms is None or not state.is_playing:
+                self._smooth_progress_ms = raw_est
+            else:
+                drift = raw_est - self._smooth_progress_ms
+                if abs(drift) > 900.0:
+                    # User seeked or playback resumed after a jump: snap cleanly.
+                    self._smooth_progress_ms = raw_est
+                elif abs(drift) > 15.0:
+                    # Gently slew toward Spotify poll to prevent 2s RTT stutter.
+                    self._smooth_progress_ms += drift * 0.25
 
     def _on_lyrics_updated(self, _track_id: str, lines: List[Line]) -> None:
         self._lines = lines
@@ -440,8 +464,17 @@ class AppController(QObject):
             self._idle_fade = target_fade
             self._overlay.set_idle_fade(target_fade)
 
-        raw_progress = SpotifyClient.estimated_progress_ms(state)
-        progress_ms = max(0, raw_progress + self._settings.lyric_offset_ms)
+        now = time.monotonic()
+        if self._smooth_progress_ms is None or not state.is_playing:
+            self._smooth_progress_ms = float(SpotifyClient.estimated_progress_ms(state))
+        elif self._last_tick_mono is not None:
+            dt_ms = max(0.0, min(100.0, (now - self._last_tick_mono) * 1000.0))
+            self._smooth_progress_ms += dt_ms
+            if state.duration_ms > 0:
+                self._smooth_progress_ms = min(self._smooth_progress_ms, float(state.duration_ms))
+        self._last_tick_mono = now
+
+        progress_ms = max(0, int(round(self._smooth_progress_ms)) + self._settings.lyric_offset_ms)
         line = current_line(self._lines, progress_ms)
         render_key = (id(line) if line is not None else None, progress_ms, self._idle_fade)
         if not state.is_playing and render_key == self._last_render_key:

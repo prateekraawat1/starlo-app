@@ -114,6 +114,33 @@ class TestConstellationOverlayRendering:
             assert canvas.pixelColor(640, 360).alpha() > 0
         overlay.close()
 
+    def test_overlay_has_transparent_input_and_non_focus_flags(self, qapp):
+        overlay = ConstellationOverlay(AppearanceSettings())
+        flags = overlay.windowFlags()
+        assert bool(flags & Qt.WindowTransparentForInput)
+        assert bool(flags & Qt.WindowDoesNotAcceptFocus)
+        assert overlay.testAttribute(Qt.WA_TransparentForMouseEvents)
+        overlay.close()
+
+    def test_karaoke_wraps_long_lines_and_scrolls_smoothly(self, qapp):
+        overlay = ConstellationOverlay(AppearanceSettings(animation_id="karaoke_flow"))
+        overlay.resize(1280, 720)
+        long_words = [
+            Word(f"word{i}", i * 200, (i + 1) * 200)
+            for i in range(14)
+        ]
+        line0 = Line(long_words[:7], 0, 1400)
+        line1 = Line(long_words[7:], 1400, 2800)
+        overlay.set_lines([line0, line1])
+
+        wrapped = overlay._wrap_karaoke_line(line0, overlay._karaoke_active_font, 420.0)
+        assert len(wrapped) >= 2
+
+        overlay.set_state(line0, 500)
+        overlay.set_state(line1, 1500)
+        assert 0.0 < overlay._karaoke_scroll_pos < 1.0
+        overlay.close()
+
     def test_constellation_prev_line_fade_and_instrumental_badge(self, qapp):
         overlay = ConstellationOverlay(AppearanceSettings(animation_id="constellation"))
         overlay.resize(1280, 720)
