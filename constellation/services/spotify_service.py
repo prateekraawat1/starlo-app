@@ -3,9 +3,14 @@ Spotify playback client and non-blocking Qt background workers.
 """
 from __future__ import annotations
 
+import json
+import re
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Dict, Optional
+from pathlib import Path
+from typing import Optional
+from urllib.parse import urlparse
 
 import requests
 import spotipy
@@ -17,6 +22,68 @@ from constellation.config.models import DEFAULT_REDIRECT_URI, SpotifyCredentials
 from constellation.services.lyrics_service import LyricsService
 
 SCOPES = "user-read-currently-playing user-read-playback-state"
+_MAX_ART_BYTES = 5 * 1024 * 1024  # 5 MiB cap for album art downloads
+_TRUSTED_ART_SUFFIXES = (".scdn.co", ".spotifycdn.com")
+_TRUSTED_ART_EXACT = frozenset({"scdn.co", "spotifycdn.com"})
+
+_ART_SESSION = requests.Session()
+_ART_SESSION.headers.update({"User-Agent": "Verci/1.0 (Windows Desktop Lyrics)"})
+
+_SENSITIVE_PARAM_RE = re.compile(
+    r"(?i)(client_secret|refresh_token|access_token|code|authorization|bearer)\s*[=:]\s*([^\s&\"']+)"
+)
+_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
+
+
+def validate_album_art_url(url: str) -> bool:
+    """Allow only HTTPS album artwork URLs from trusted Spotify CDN domains."""
+    candidate = (url or "").strip()
+    if not candidate:
+        return False
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() != "https":
+        return False
+    if parsed.username or parsed.password or parsed.port not in (None, 443):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    return host in _TRUSTED_ART_EXACT or host.endswith(_TRUSTED_ART_SUFFIXES)
+
+
+def sanitize_spotify_error(exc: Exception, secret: str = "") -> str:
+    """Convert raw Spotipy/network exceptions into safe, actionable user messages."""
+    raw = str(exc or "")
+    lower = raw.lower()
+
+    if "invalid_client" in lower or "401" in lower or "invalid_grant" in lower:
+        return (
+            "Spotify rejected your credentials or sign-in expired. "
+            "Check your Client ID/Secret or click Reset Sign-In."
+        )
+    if "redirect_uri" in lower or "invalid redirect" in lower:
+        return (
+            "Redirect URI mismatch. Ensure your Spotify Developer Dashboard "
+            f"matches {DEFAULT_REDIRECT_URI}."
+        )
+    if "429" in lower or "rate limit" in lower or "too many requests" in lower:
+        return "Spotify rate limit reached. Playback sync will resume automatically."
+    if isinstance(exc, (requests.Timeout, requests.ConnectionError)) or any(
+        k in lower for k in ("timed out", "timeout", "connectionerror", "name resolution", "dns")
+    ):
+        return "Network issue reaching Spotify. Check your internet connection and retry."
+    if "403" in lower or "forbidden" in lower:
+        return "Spotify denied access (403). Verify your app settings in the Spotify Developer Dashboard."
+
+    cleaned = raw
+    if secret:
+        cleaned = cleaned.replace(secret, "[redacted]")
+    cleaned = _SENSITIVE_PARAM_RE.sub(r"\1=[redacted]", cleaned)
+    cleaned = _JWT_RE.sub("[redacted-token]", cleaned)
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return "Unexpected Spotify service error. Please try again."
+    return cleaned[:140] + ("…" if len(cleaned) > 140 else "")
 
 
 @dataclass
@@ -32,7 +99,7 @@ class PlaybackState:
 
 
 class SpotifyClient:
-    """Thin wrapper around Spotipy with safe verification and token checks."""
+    """Thin wrapper around Spotipy with safe verification and local token checks."""
 
     def __init__(
         self,
@@ -41,6 +108,7 @@ class SpotifyClient:
         redirect_uri: str = DEFAULT_REDIRECT_URI,
         cache_path: str = ".spotify_cache",
     ):
+        self._secret = client_secret
         self._auth = SpotifyOAuth(
             client_id=client_id,
             client_secret=client_secret,
@@ -50,6 +118,18 @@ class SpotifyClient:
         )
         self._sp = spotipy.Spotify(auth_manager=self._auth, requests_timeout=6)
 
+    @staticmethod
+    def has_cached_token_file(cache_path: str) -> bool:
+        """Check locally whether a token cache file exists without triggering HTTP refresh."""
+        path = Path(cache_path)
+        if not path.is_file():
+            return False
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        return isinstance(data, dict) and bool(data.get("access_token") or data.get("refresh_token"))
+
     def has_cached_token(self) -> bool:
         try:
             return self._auth.get_cached_token() is not None
@@ -58,29 +138,51 @@ class SpotifyClient:
 
     def verify_connection(self) -> tuple[bool, str]:
         try:
-            data = self._sp.current_user_playing_track()
-            if data and data.get("item"):
-                item = data["item"]
-                artist = ", ".join(a["name"] for a in item["artists"])
-                return True, f"Connected · Playing {item['name']} — {artist}"
+            state = self.get_playback()
+            if state is not None:
+                return True, f"Connected · Playing {state.track_name} — {state.artist_name}"
             return True, "Connected · Ready for Spotify playback"
         except Exception as exc:
-            return False, f"Spotify connection failed: {exc}"
+            return False, sanitize_spotify_error(exc, self._secret)
 
     def get_playback(self) -> Optional[PlaybackState]:
         data = self._sp.current_user_playing_track()
-        if not data or not data.get("item"):
+        if not isinstance(data, dict):
             return None
-        item = data["item"]
-        images = (item.get("album") or {}).get("images") or []
-        art_url = images[0].get("url", "") if images else ""
+        item = data.get("item")
+        if not isinstance(item, dict):
+            return None
+
+        track_name = str(item.get("name") or "Unknown Track")
+        raw_artists = item.get("artists")
+        if isinstance(raw_artists, list) and raw_artists:
+            artist_name = ", ".join(
+                str(a.get("name") or "") for a in raw_artists if isinstance(a, dict) and a.get("name")
+            ) or "Unknown Artist"
+        elif isinstance(item.get("show"), dict) and item["show"].get("name"):
+            artist_name = str(item["show"]["name"])
+        else:
+            artist_name = "Unknown Artist"
+
+        track_id = str(item.get("id") or f"local:{track_name}")
+        duration_ms = max(0, int(item.get("duration_ms") or 0))
+        progress_ms = max(0, int(data.get("progress_ms") or 0))
+
+        album = item.get("album") or {}
+        images = album.get("images") or [] if isinstance(album, dict) else []
+        art_url = ""
+        if images and isinstance(images[0], dict):
+            candidate = str(images[0].get("url") or "")
+            if validate_album_art_url(candidate):
+                art_url = candidate
+
         return PlaybackState(
-            track_id=item["id"],
-            track_name=item["name"],
-            artist_name=", ".join(a["name"] for a in item["artists"]),
-            duration_ms=item["duration_ms"],
-            progress_ms=data.get("progress_ms", 0),
-            is_playing=data.get("is_playing", False),
+            track_id=track_id,
+            track_name=track_name,
+            artist_name=artist_name,
+            duration_ms=duration_ms,
+            progress_ms=progress_ms,
+            is_playing=bool(data.get("is_playing", False)),
             fetched_at=time.monotonic(),
             album_art_url=art_url,
         )
@@ -90,7 +192,9 @@ class SpotifyClient:
         if not state.is_playing:
             return state.progress_ms
         elapsed = (time.monotonic() - state.fetched_at) * 1000
-        return min(state.progress_ms + int(elapsed), state.duration_ms)
+        if state.duration_ms > 0:
+            return min(state.progress_ms + int(elapsed), state.duration_ms)
+        return state.progress_ms + int(elapsed)
 
 
 class ConnectionVerifyWorker(QThread):
@@ -137,24 +241,50 @@ class PlaybackSyncWorker(QThread):
         self._poll_ms = poll_ms
         self._running = True
         self._last_track_id: Optional[str] = None
-        self._art_cache: Dict[str, QImage] = {}
+        self._art_cache: OrderedDict[str, QImage] = OrderedDict()
 
     def stop(self):
         self._running = False
         self.requestInterruption()
 
     def _fetch_album_art(self, url: str) -> Optional[QImage]:
-        if not url:
+        if not validate_album_art_url(url):
             return None
         if url in self._art_cache:
+            self._art_cache.move_to_end(url)
             return self._art_cache[url]
+
         try:
-            resp = requests.get(url, timeout=6)
-            resp.raise_for_status()
-            img = QImage.fromData(resp.content)
+            resp = _ART_SESSION.get(url, timeout=6, stream=True)
+            try:
+                resp.raise_for_status()
+                content_type = (resp.headers.get("Content-Type") or "").lower()
+                if content_type and not content_type.startswith("image/"):
+                    return None
+                content_length = resp.headers.get("Content-Length")
+                if content_length:
+                    try:
+                        if int(content_length) > _MAX_ART_BYTES:
+                            return None
+                    except ValueError:
+                        pass
+
+                chunks = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=16384):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > _MAX_ART_BYTES:
+                        return None
+                    chunks.append(chunk)
+            finally:
+                resp.close()
+
+            img = QImage.fromData(b"".join(chunks))
             if not img.isNull():
                 if len(self._art_cache) >= 24:
-                    self._art_cache.pop(next(iter(self._art_cache)), None)
+                    self._art_cache.popitem(last=False)
                 self._art_cache[url] = img
                 return img
         except requests.RequestException:
@@ -188,7 +318,9 @@ class PlaybackSyncWorker(QThread):
                         art_img = self._fetch_album_art(state.album_art_url)
                         self.album_art_updated.emit(state.track_id, art_img)
             except Exception as exc:
-                self.error_occurred.emit(str(exc))
+                self.error_occurred.emit(
+                    sanitize_spotify_error(exc, self._creds.client_secret)
+                )
 
             # Sleep in small chunks so stop() responds promptly.
             remaining = self._poll_ms

@@ -1,0 +1,94 @@
+"""Tests for LRC parsing, binary-search lookup, and lrclib fetch hardening."""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+import requests
+
+from constellation.services.lyrics_service import (
+    LyricsService,
+    current_line,
+    fetch_lrc,
+    parse_lrc,
+)
+
+
+class TestParseLrc:
+    def test_parses_multi_timestamp_lines_and_metadata(self):
+        lrc = (
+            "[ar:Artist]\n"
+            "[ti:Song]\n"
+            "[00:05.00][00:25.00]Wait another minute\n"
+            "[00:10.00]Stay until the end\n"
+        )
+        lines = parse_lrc(lrc)
+        assert [line.start_ms for line in lines] == [5000, 10000, 25000]
+        assert lines[0].text == "Wait another minute"
+        assert lines[2].text == "Wait another minute"
+
+    def test_word_timings_never_exceed_line_end(self):
+        # 8 words crammed into a 250 ms span should still fit within [start_ms, end_ms].
+        lrc = "[00:01.00]one two three four five six seven eight\n[00:01.25]next"
+        lines = parse_lrc(lrc)
+        first = lines[0]
+        assert first.end_ms == 1250
+        assert first.words[0].start_ms >= first.start_ms
+        assert first.words[-1].end_ms <= first.end_ms
+        for w in first.words:
+            assert w.start_ms < w.end_ms
+
+    def test_ignores_absurd_timestamps(self):
+        lrc = "[999999:00.00]Too far\n[00:02.00]Normal line"
+        lines = parse_lrc(lrc)
+        assert len(lines) == 1
+        assert lines[0].text == "Normal line"
+
+
+class TestCurrentLine:
+    def test_binary_search_finds_exact_line_and_boundaries(self):
+        lines = parse_lrc("[00:05.00]First line\n[00:10.00]Second line\n[00:20.00]Third")
+        assert current_line(lines, 4999) is None
+        assert current_line(lines, 5000).text == "First line"
+        assert current_line(lines, 9999).text == "First line"
+        assert current_line(lines, 10000).text == "Second line"
+        assert current_line(lines, 23999).text == "Third"
+        assert current_line(lines, 24000) is None
+
+
+class _FakeResponse:
+    def __init__(self, payload: object, status_code: int = 200):
+        self._raw = json.dumps(payload).encode("utf-8")
+        self.status_code = status_code
+        self.headers = {"Content-Length": str(len(self._raw))}
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size: int = 8192):
+        for i in range(0, len(self._raw), chunk_size):
+            yield self._raw[i : i + chunk_size]
+
+    def close(self) -> None:
+        pass
+
+
+class TestFetchLrcSecurity:
+    def test_handles_non_list_json_error_body_safely(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            "constellation.services.lyrics_service._SESSION.get",
+            lambda *a, **kw: _FakeResponse({"statusCode": 400, "message": "bad query"}),
+        )
+        assert fetch_lrc("Track", "Artist", 180) is None
+
+    def test_rejects_oversized_response(self, monkeypatch: pytest.MonkeyPatch):
+        big = SimpleNamespace(
+            headers={"Content-Length": str(5 * 1024 * 1024)},
+            raise_for_status=lambda: None,
+            iter_content=lambda chunk_size=8192: [b"[]"],
+            close=lambda: None,
+        )
+        monkeypatch.setattr("constellation.services.lyrics_service._SESSION.get", lambda *a, **kw: big)
+        assert LyricsService().get_lines("t1", "Track", "Artist", 180) == []
