@@ -38,6 +38,12 @@ Blurred album artwork backdrop with moody vignette and bottom-to-center floating
    - Create a free app at https://developer.spotify.com/dashboard with Redirect URI `http://127.0.0.1:8888/callback`.
    - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\Verse` so you don't have to re-enter them).
 
+## Download for Windows
+
+If you don't want to install Python, download **`Verse.exe`** from the [latest GitHub Release](https://github.com/prateekraawat1/verse-app/releases). No Python installation or installer is needed. On first launch, connect Verse to Spotify using your own Spotify Client ID and Client Secret as described above.
+
+Verse is not currently code-signed, so Windows may show a SmartScreen warning. Only download the executable from the project's GitHub Releases page.
+
 ## Features & Architecture
 
 - **`main.py`** — Windows entrypoint with single-instance protection and taskbar AppUserModelID.
@@ -58,3 +64,14 @@ Open the **Customize** tab (or click **Settings** in the floating top-right pill
 ```powershell
 pyinstaller --onefile --windowed --name "Verse" main.py
 ```
+
+### Publishing a release (maintainers)
+
+Push a version tag such as `v1.0.1` to trigger the GitHub Actions release pipeline:
+
+```powershell
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+The workflow runs the test suite, builds `Verse.exe` on Windows using `Verse.spec`, and publishes the executable and its SHA-256 checksum to a GitHub Release with generated release notes.

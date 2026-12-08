@@ -19,10 +19,12 @@ Instructions for AI coding agents working in this repository.
 - [`constellation/services/spotify_service.py`](constellation/services/spotify_service.py) — `SpotifyClient` (Spotipy OAuth wrapper) plus `ConnectionVerifyWorker` and `PlaybackSyncWorker` (`QThread` workers polling every `2000` ms and fetching album art).
 - [`constellation/services/lyrics_service.py`](constellation/services/lyrics_service.py) — `Word`, `Line`, `fetch_lrc()`, `parse_lrc()`, `current_line()`, and `LyricsService` (in-memory cache of up to 32 tracks via `https://lrclib.net/api/search`).
 - [`constellation/services/controller.py`](constellation/services/controller.py) — `AppController` wiring `ConfigStore`, `LauncherWindow`, `ConstellationOverlay`, `OverlayControlPill`, `QSystemTrayIcon`, and the 16 ms `Qt.PreciseTimer` (~60 fps) render tick.
-- [`constellation/ui/themes.py`](constellation/ui/themes.py) — `THEME_PRESETS`, `ANIMATION_OPTIONS` registry, `BORDER_MODES`, `STARLIGHT_SPEEDS`, `FONT_SCALES`, vector badge/star geometry (`sparkle_star_path()`, `paint_app_badge()`, `build_app_icon()`), and inline lyric glyphs (`match_word_glyph()`, `draw_lyric_glyph()`).
+- [`constellation/ui/themes.py`](constellation/ui/themes.py) — `THEME_PRESETS`, `ANIMATION_OPTIONS` registry, `BEAT_VISUALIZER_MODES`, `BORDER_MODES`, `STARLIGHT_SPEEDS`, `FONT_SCALES`, vector badge/star geometry (`sparkle_star_path()`, `paint_app_badge()`, `build_app_icon()`), and inline lyric glyphs (`match_word_glyph()`, `draw_lyric_glyph()`).
+- [`constellation/ui/beat_glow.py`](constellation/ui/beat_glow.py) — `BeatGlowRenderer` and `compute_beat_pulse()` driving adaptive BPM and corner-roaming / perimeter-sweep Beat Glow borders.
+- [`constellation/ui/beat_visualizer.py`](constellation/ui/beat_visualizer.py) — `BeatVisualizerRenderer` rendering multi-band beat-reactive modes (`border_bars`, `center_halo`, `center_wave`, `radial_orbit`) alongside Beat Glow.
 - [`constellation/ui/widgets.py`](constellation/ui/widgets.py) — Reusable Qt primitives (`GlassShell`, `SparkleIcon`, `SegmentedControl`, `ColorSwatchButton`, `MiniPreviewWidget`).
 - [`constellation/ui/launcher_window.py`](constellation/ui/launcher_window.py) — Frameless translucent 720 px Apple/macOS-style setup and live customization hub (`Connection` and `Customize` tabs).
-- [`constellation/ui/overlay_window.py`](constellation/ui/overlay_window.py) — `OverlayControlPill` (floating top-right switcher) and `ConstellationOverlay` (click-through fullscreen overlay with `_renderers` strategy map).
+- [`constellation/ui/overlay_window.py`](constellation/ui/overlay_window.py) & [`constellation/ui/control_pill.py`](constellation/ui/control_pill.py) — `OverlayControlPill` (floating top-right switcher) and `ConstellationOverlay` (click-through fullscreen overlay with `_renderers` strategy map).
 - `graphify-out/` — Prebuilt codebase knowledge graph (`GRAPH_REPORT.md`, `graph.json`, `graph.html`). Consult it when exploring cross-module relationships.
 
 ## 3. Git History & Change Management (Mandatory)
@@ -78,7 +80,7 @@ All UI work spans two distinct surfaces that share one cohesive aesthetic: **Fro
 
 ### 5.3 Motion, Contrast & Extensibility Rules
 
-- **Deterministic smooth motion**: Drive overlay animations from `progress_ms` using smooth curves (cubic ease-out, quintic smoothstep, exponential lobe smoothing) and honor `starlight_speed` (`relaxed`, `balanced`, `snappy`), `border_mode` (`corner_roam`, `perimeter_sweep`, `off`), and `glow_intensity`.
+- **Deterministic smooth motion**: Drive overlay animations from `progress_ms` using smooth curves (cubic ease-out, quintic smoothstep, exponential lobe smoothing) and honor `starlight_speed` (`relaxed`, `balanced`, `snappy`), `border_mode` (`corner_roam`, `perimeter_sweep`, `off`), `beat_visualizer_mode` (`off`, `border_bars`, `center_halo`, `center_wave`, `radial_orbit`), and `glow_intensity`.
 - **Legibility across opacities**: Maintain clear foreground text contrast across the full `background_opacity` range (`35`–`100`). In `album_kinetic`, always keep the dark scrim + radial vignette over blurred artwork so bright album covers never wash out white/tinted lyrics.
 - **Keep previews synchronized**: Whenever adding or modifying an `ANIMATION_OPTIONS` mode or theme behavior:
   1. Register metadata in `ANIMATION_OPTIONS` (`constellation/ui/themes.py`).
