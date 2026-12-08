@@ -4,7 +4,7 @@ Persistent per-user AppData configuration store.
 Stores credentials (`credentials.json`), customization (`settings.json`), and
 OAuth tokens (`.spotify_cache`) in `%APPDATA%\\Verci` cleanly
 outside the source tree, automatically migrating any legacy local `config.json`,
-`.spotify_cache`, or `%APPDATA%\\ConstellationLyrics` data on first run.
+`.spotify_cache`, or `%APPDATA%\\ConstellationLyrics` data once on first run.
 """
 from __future__ import annotations
 
@@ -12,10 +12,11 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
+from constellation.config.dpapi import protect_secret, unprotect_secret
 from constellation.config.models import (
-    DEFAULT_REDIRECT_URI,
     AppearanceSettings,
     SpotifyCredentials,
 )
@@ -43,9 +44,17 @@ def _read_json(path: Path) -> dict:
 
 
 def _write_json(path: Path, payload: dict) -> None:
+    """Atomically write JSON to `path` so crashes cannot corrupt configuration."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 class ConfigStore:
@@ -56,9 +65,14 @@ class ConfigStore:
         self.credentials_path = self.data_dir / "credentials.json"
         self.settings_path = self.data_dir / "settings.json"
         self.cache_path = self.data_dir / ".spotify_cache"
+        self._migration_marker = self.data_dir / ".legacy_migrated"
         self._migrate_legacy_files()
 
     def _migrate_legacy_files(self) -> None:
+        # Only migrate once so explicitly opting out of saved credentials never resurrects old files.
+        if self._migration_marker.exists():
+            return
+
         legacy_app_dir = self.data_dir.parent / "ConstellationLyrics"
         for src, dst in (
             (legacy_app_dir / "credentials.json", self.credentials_path),
@@ -78,18 +92,11 @@ class ConfigStore:
 
         if not self.credentials_path.exists() and legacy_cfg.exists():
             legacy_data = _read_json(legacy_cfg)
-            if legacy_data.get("client_id") and legacy_data.get("client_secret"):
-                creds = SpotifyCredentials(
-                    client_id=str(legacy_data.get("client_id", "")).strip(),
-                    client_secret=str(legacy_data.get("client_secret", "")).strip(),
-                    redirect_uri=str(
-                        legacy_data.get("redirect_uri", DEFAULT_REDIRECT_URI)
-                    ).strip()
-                    or DEFAULT_REDIRECT_URI,
-                    remember_credentials=True,
-                )
+            creds = SpotifyCredentials.from_dict(legacy_data)
+            if creds.is_complete:
+                creds.remember_credentials = True
                 try:
-                    _write_json(self.credentials_path, creds.to_dict())
+                    self.save_credentials(creds)
                 except OSError:
                     pass
 
@@ -100,31 +107,33 @@ class ConfigStore:
             except OSError:
                 pass
 
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            self._migration_marker.write_text("1", encoding="utf-8")
+        except OSError:
+            pass
+
     def load_credentials(self) -> SpotifyCredentials:
         data = _read_json(self.credentials_path)
-        return SpotifyCredentials(
-            client_id=str(data.get("client_id", "")).strip(),
-            client_secret=str(data.get("client_secret", "")).strip(),
-            redirect_uri=str(data.get("redirect_uri", DEFAULT_REDIRECT_URI)).strip()
-            or DEFAULT_REDIRECT_URI,
-            remember_credentials=bool(data.get("remember_credentials", True)),
-        )
+        creds = SpotifyCredentials.from_dict(data)
+        creds.client_secret = unprotect_secret(creds.client_secret)
+        return creds
 
     def save_credentials(self, creds: SpotifyCredentials) -> None:
         if creds.remember_credentials:
-            _write_json(self.credentials_path, creds.to_dict())
-        elif self.credentials_path.exists():
-            try:
-                self.credentials_path.unlink()
-            except OSError:
-                pass
+            payload = creds.to_dict()
+            # Protect client_secret at rest using Windows DPAPI (security best practice).
+            payload["client_secret"] = protect_secret(payload["client_secret"])
+            _write_json(self.credentials_path, payload)
+        else:
+            self.credentials_path.unlink(missing_ok=True)
+            self.clear_cache()
 
     def clear_cache(self) -> None:
-        if self.cache_path.exists():
-            try:
-                self.cache_path.unlink()
-            except OSError:
-                pass
+        try:
+            self.cache_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def load_settings(self) -> AppearanceSettings:
         data = _read_json(self.settings_path)

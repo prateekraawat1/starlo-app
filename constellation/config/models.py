@@ -1,9 +1,63 @@
 """Typed configuration models for credentials and visual customization."""
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
+from typing import Any
+from urllib.parse import urlparse
 
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+VALID_ANIMATION_IDS = frozenset({"constellation", "kinetic_stack", "album_kinetic"})
+VALID_BORDER_MODES = frozenset({"corner_roam", "perimeter_sweep", "off"})
+VALID_STARLIGHT_SPEEDS = frozenset({"relaxed", "balanced", "snappy"})
+VALID_FONT_SCALES = frozenset({"compact", "standard", "large"})
+
+
+def validate_redirect_uri(uri: str) -> tuple[bool, str]:
+    """Validate Spotify OAuth redirect URI to block unsafe schemes and non-loopback HTTP."""
+    candidate = uri.strip()
+    if not candidate:
+        return False, "Redirect URI cannot be empty."
+
+    parsed = urlparse(candidate)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return False, "Redirect URI must start with http:// or https://."
+
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False, "Redirect URI must include a valid host (for example http://127.0.0.1:8888/callback)."
+
+    if scheme == "http" and host not in _LOOPBACK_HOSTS:
+        return (
+            False,
+            "Plaintext http:// Redirect URIs are restricted to loopback hosts (127.0.0.1, localhost, or [::1]).",
+        )
+    return True, ""
+
+
+def _valid_hex(value: Any, fallback: str) -> str:
+    text = str(value).strip() if value is not None else ""
+    return text if _HEX_COLOR_RE.match(text) else fallback
+
+
+def _valid_choice(value: Any, allowed: frozenset[str], fallback: str) -> str:
+    text = str(value).strip() if value is not None else ""
+    return text if text in allowed else fallback
+
+
+def _clamped_int(value: Any, low: int, high: int, fallback: int) -> int:
+    if value is None or isinstance(value, bool):
+        return fallback
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return max(low, min(high, parsed))
 
 
 @dataclass
@@ -23,13 +77,26 @@ class SpotifyCredentials:
             return "•" * len(cid)
         return f"{cid[:4]}••••{cid[-4:]}"
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "client_id": self.client_id.strip(),
             "client_secret": self.client_secret.strip(),
             "redirect_uri": self.redirect_uri.strip() or DEFAULT_REDIRECT_URI,
             "remember_credentials": bool(self.remember_credentials),
         }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "SpotifyCredentials":
+        if not isinstance(data, dict):
+            return cls()
+        raw_uri = str(data.get("redirect_uri") or DEFAULT_REDIRECT_URI).strip() or DEFAULT_REDIRECT_URI
+        ok, _ = validate_redirect_uri(raw_uri)
+        return cls(
+            client_id=str(data.get("client_id") or "").strip(),
+            client_secret=str(data.get("client_secret") or "").strip(),
+            redirect_uri=raw_uri if ok else DEFAULT_REDIRECT_URI,
+            remember_credentials=bool(data.get("remember_credentials", True)),
+        )
 
 
 @dataclass
@@ -48,22 +115,24 @@ class AppearanceSettings:
     background_opacity: int = 94       # 35..100
     font_scale: str = "standard"       # "compact" | "standard" | "large"
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict) -> "AppearanceSettings":
+    def from_dict(cls, data: Any) -> "AppearanceSettings":
         defaults = cls()
+        if not isinstance(data, dict):
+            return defaults
         return cls(
-            theme_id=str(data.get("theme_id", defaults.theme_id)),
-            border_primary_hex=str(data.get("border_primary_hex", defaults.border_primary_hex)),
-            border_secondary_hex=str(data.get("border_secondary_hex", defaults.border_secondary_hex)),
-            star_color_hex=str(data.get("star_color_hex", defaults.star_color_hex)),
-            line_color_hex=str(data.get("line_color_hex", defaults.line_color_hex)),
-            animation_id=str(data.get("animation_id", defaults.animation_id)),
-            border_mode=str(data.get("border_mode", defaults.border_mode)),
-            starlight_speed=str(data.get("starlight_speed", defaults.starlight_speed)),
-            glow_intensity=max(20, min(100, int(data.get("glow_intensity", defaults.glow_intensity)))),
-            background_opacity=max(35, min(100, int(data.get("background_opacity", defaults.background_opacity)))),
-            font_scale=str(data.get("font_scale", defaults.font_scale)),
+            theme_id=str(data.get("theme_id") or defaults.theme_id).strip() or defaults.theme_id,
+            border_primary_hex=_valid_hex(data.get("border_primary_hex"), defaults.border_primary_hex),
+            border_secondary_hex=_valid_hex(data.get("border_secondary_hex"), defaults.border_secondary_hex),
+            star_color_hex=_valid_hex(data.get("star_color_hex"), defaults.star_color_hex),
+            line_color_hex=_valid_hex(data.get("line_color_hex"), defaults.line_color_hex),
+            animation_id=_valid_choice(data.get("animation_id"), VALID_ANIMATION_IDS, defaults.animation_id),
+            border_mode=_valid_choice(data.get("border_mode"), VALID_BORDER_MODES, defaults.border_mode),
+            starlight_speed=_valid_choice(data.get("starlight_speed"), VALID_STARLIGHT_SPEEDS, defaults.starlight_speed),
+            glow_intensity=_clamped_int(data.get("glow_intensity"), 20, 100, defaults.glow_intensity),
+            background_opacity=_clamped_int(data.get("background_opacity"), 35, 100, defaults.background_opacity),
+            font_scale=_valid_choice(data.get("font_scale"), VALID_FONT_SCALES, defaults.font_scale),
         )
