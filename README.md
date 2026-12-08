@@ -1,8 +1,26 @@
-# Constellation Lyrics
+# Verci
 
 A Windows desktop app and translucent click-through overlay that renders the
-currently playing Spotify track's lyrics as an animated constellation — each word
-a 4-pointed sparkle star with a corner-roaming Beat Glow border around your screen.
+currently playing Spotify track's lyrics as animated star constellations,
+kinetic stacked typography, or floating album-art lyrics with a corner-roaming
+Beat Glow border around your screen.
+
+## Animation Modes
+
+### Constellation Stars
+4-pointed sparkle stars linked by gliding starlight filaments (`Needle Cobalt` theme shown).
+
+![Constellation Stars animation](docs/screenshots/constellation-stars.png)
+
+### Kinetic Stack
+Bold stacked typography with tilted highlight pills and inline word glyphs (`Rose Kinetic` theme shown).
+
+![Kinetic Stack animation](docs/screenshots/kinetic-stack.png)
+
+### Album Art Float
+Blurred album artwork backdrop with moody vignette and bottom-to-center floating lyrics (`Violet Nebula` theme shown).
+
+![Album Art Float animation](docs/screenshots/album-art-float.png)
 
 ## Setup & Run
 
@@ -16,9 +34,9 @@ a 4-pointed sparkle star with a corner-roaming Beat Glow border around your scre
    python main.py
    ```
 4. **First-time Spotify setup (inside the app UI):**
-   - On launch, Constellation Lyrics greets you with a setup window.
+   - On launch, Verci greets you with a setup window.
    - Create a free app at https://developer.spotify.com/dashboard with Redirect URI `http://127.0.0.1:8888/callback`.
-   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\ConstellationLyrics` so you don't have to re-enter them).
+   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\Verci` so you don't have to re-enter them).
 
 ## Features & Architecture
 
@@ -30,6 +48,7 @@ a 4-pointed sparkle star with a corner-roaming Beat Glow border around your scre
 ## Customization
 
 Open the **Customize** tab (or click **Settings** in the floating top-right pill while the overlay is running) to customize:
+- **Lyric Animation** (`Constellation Stars`, `Kinetic Stack`, `Album Art Float`)
 - **Theme Presets & Custom Colors** for Border Hue A/B, Star & Word Glow, and Constellation Lines
 - **Border Hue Style** (`Corner Roam`, `Perimeter Sweep`, `Off`) and **Glow Intensity**
 - **Starlight Speed** (`Relaxed`, `Balanced`, `Snappy`), **Lyric Size**, and **Backdrop Opacity**
@@ -37,5 +56,5 @@ Open the **Customize** tab (or click **Settings** in the floating top-right pill
 ## Packaging as a Standalone Windows `.exe`
 
 ```powershell
-pyinstaller --onefile --windowed --name "Constellation Lyrics" main.py
+pyinstaller --onefile --windowed --name "Verci" main.py
 ```
