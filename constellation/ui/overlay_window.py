@@ -26,7 +26,13 @@ from PySide6.QtGui import (
     QPixmap,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsBlurEffect,
+    QGraphicsPixmapItem,
+    QGraphicsScene,
+    QWidget,
+)
 
 from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
@@ -68,7 +74,7 @@ class ConstellationOverlay(QWidget):
 
         self._raw_album_art: Optional[QImage] = None
         self._blurred_art_pixmap: Optional[QPixmap] = None
-        self._blurred_art_size: Tuple[int, int] = (0, 0)
+        self._blurred_art_size: Tuple[int, int, float] = (0, 0, 1.0)
 
         # Cached theme colors & fonts rebuilt only when appearance changes.
         self._c_primary = QColor()
@@ -136,7 +142,7 @@ class ConstellationOverlay(QWidget):
         """Update the current song's album artwork and rebuild blurred backdrop cache."""
         self._raw_album_art = image if (image is not None and not image.isNull()) else None
         self._blurred_art_pixmap = None
-        self._blurred_art_size = (0, 0)
+        self._blurred_art_size = (0, 0, 1.0)
         self.update()
 
     def set_state(self, line: Optional[Line], progress_ms: int) -> None:
@@ -654,24 +660,50 @@ class ConstellationOverlay(QWidget):
     def _ensure_blurred_album_art(self, w: int, h: int) -> Optional[QPixmap]:
         if self._raw_album_art is None or w <= 0 or h <= 0:
             return None
-        if self._blurred_art_pixmap is not None and self._blurred_art_size == (w, h):
+        dpr = round(max(1.0, self.devicePixelRatioF()), 2)
+        cache_key = (w, h, dpr)
+        if self._blurred_art_pixmap is not None and self._blurred_art_size == cache_key:
             return self._blurred_art_pixmap
 
-        scaled = self._raw_album_art.scaled(
-            w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
-        )
-        crop_x = max(0, (scaled.width() - w) // 2)
-        crop_y = max(0, (scaled.height() - h) // 2)
-        cropped = scaled.copy(crop_x, crop_y, w, h)
+        phys_w = max(1, min(int(round(w * dpr)), 1920))
+        phys_h = max(1, int(round(phys_w * h / w)))
 
-        blur_w = max(48, w // 18)
-        blur_h = max(27, h // 18)
-        soft = cropped.scaled(blur_w, blur_h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        mid = soft.scaled(max(128, w // 6), max(72, h // 6), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        final_img = mid.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        work_w = min(phys_w, 1280)
+        work_h = max(1, int(round(work_w * h / w)))
+        blur_radius = max(18.0, work_w * 0.022)
+        pad = int(math.ceil(blur_radius * 1.5))
+
+        # Cover-crop into a padded canvas so Gaussian blur never bleeds dark transparent borders.
+        src_w = work_w + 2 * pad
+        src_h = work_h + 2 * pad
+        scaled = self._raw_album_art.scaled(
+            src_w, src_h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
+        )
+        crop_x = max(0, (scaled.width() - src_w) // 2)
+        crop_y = max(0, (scaled.height() - src_h) // 2)
+        padded_crop = scaled.copy(crop_x, crop_y, src_w, src_h)
+
+        scene = QGraphicsScene()
+        item = QGraphicsPixmapItem(QPixmap.fromImage(padded_crop))
+        blur = QGraphicsBlurEffect()
+        blur.setBlurRadius(blur_radius)
+        blur.setBlurHints(QGraphicsBlurEffect.QualityHint)
+        item.setGraphicsEffect(blur)
+        scene.addItem(item)
+
+        final_img = QImage(phys_w, phys_h, QImage.Format_ARGB32_Premultiplied)
+        final_img.fill(Qt.black)
+        blur_painter = QPainter(final_img)
+        blur_painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        scene.render(
+            blur_painter,
+            QRectF(0.0, 0.0, float(phys_w), float(phys_h)),
+            QRectF(float(pad), float(pad), float(work_w), float(work_h)),
+        )
+        blur_painter.end()
 
         self._blurred_art_pixmap = QPixmap.fromImage(final_img)
-        self._blurred_art_size = (w, h)
+        self._blurred_art_size = cache_key
         return self._blurred_art_pixmap
 
     def _render_album_kinetic_mode(self, painter: QPainter) -> None:
@@ -701,10 +733,10 @@ class ConstellationOverlay(QWidget):
             painter.fillRect(self.rect(), fallback)
 
         # Dark moody scrim + vignette so floating typography stays crisp over bright album covers.
-        painter.fillRect(self.rect(), QColor(8, 10, 16, int(125 * bg_opacity)))
+        painter.fillRect(self.rect(), QColor(8, 10, 16, int(92 * bg_opacity)))
         vignette = QRadialGradient(QPointF(w * 0.5, h * 0.5), max(w, h) * 0.68)
         vignette.setColorAt(0.35, QColor(0, 0, 0, 0))
-        vignette.setColorAt(1.0, QColor(4, 5, 10, int(175 * bg_opacity)))
+        vignette.setColorAt(1.0, QColor(4, 5, 10, int(155 * bg_opacity)))
         painter.fillRect(self.rect(), vignette)
 
         self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._settings)

@@ -81,6 +81,25 @@ class TestConstellationOverlayRendering:
         assert canvas.pixelColor(640, 360).alpha() > 0
         overlay.close()
 
+    def test_blurred_album_art_cache_is_high_resolution_with_opaque_edges(self, qapp):
+        art = QImage(640, 640, QImage.Format_ARGB32_Premultiplied)
+        art.fill(QColor(210, 90, 140))
+        overlay = ConstellationOverlay(AppearanceSettings(animation_id="album_kinetic"))
+        overlay.resize(1280, 720)
+        overlay.set_album_art(art)
+
+        pix = overlay._ensure_blurred_album_art(1280, 720)
+        assert pix is not None
+        # Must stay high-resolution (not downsampled to ~70px thumbnails).
+        assert pix.width() >= 960
+        assert pix.height() >= 540
+        # Blurred corners must remain opaque without dark edge bleed.
+        img = pix.toImage()
+        corner = img.pixelColor(0, 0)
+        assert corner.alpha() == 255
+        assert corner.red() >= 195
+        overlay.close()
+
     def test_control_pill_has_accessible_names(self, qapp):
         pill = OverlayControlPill(
             on_exit=lambda: None,

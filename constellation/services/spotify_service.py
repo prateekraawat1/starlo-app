@@ -173,11 +173,18 @@ class SpotifyClient:
 
         album = item.get("album") or {}
         images = album.get("images") or [] if isinstance(album, dict) else []
+        valid_images = [
+            img
+            for img in images
+            if isinstance(img, dict) and validate_album_art_url(str(img.get("url") or ""))
+        ]
         art_url = ""
-        if images and isinstance(images[0], dict):
-            candidate = str(images[0].get("url") or "")
-            if validate_album_art_url(candidate):
-                art_url = candidate
+        if valid_images:
+            best_img = max(
+                valid_images,
+                key=lambda img: int(img.get("width") or 0) * int(img.get("height") or 0),
+            )
+            art_url = str(best_img.get("url") or "")
 
         return PlaybackState(
             track_id=track_id,

@@ -83,6 +83,31 @@ class TestPlaybackParsing:
         assert state.artist_name == "Unknown Artist"
         assert state.album_art_url == ""
 
+    def test_picks_highest_resolution_album_art_regardless_of_order(self):
+        client = object.__new__(SpotifyClient)
+        client._sp = SimpleNamespace(
+            current_user_playing_track=lambda: {
+                "progress_ms": 1000,
+                "is_playing": True,
+                "item": {
+                    "id": "track_1",
+                    "name": "Track",
+                    "artists": [{"name": "Artist"}],
+                    "duration_ms": 120000,
+                    "album": {
+                        "images": [
+                            {"url": "https://i.scdn.co/image/small64", "width": 64, "height": 64},
+                            {"url": "https://i.scdn.co/image/large640", "width": 640, "height": 640},
+                            {"url": "https://i.scdn.co/image/med300", "width": 300, "height": 300},
+                        ]
+                    },
+                },
+            }
+        )
+        state = client.get_playback()
+        assert state is not None
+        assert state.album_art_url == "https://i.scdn.co/image/large640"
+
     def test_has_cached_token_local_reads_file_without_network(self, tmp_path: Path):
         cache_file = tmp_path / ".spotify_cache"
         assert SpotifyClient.has_cached_token_file(str(cache_file)) is False
