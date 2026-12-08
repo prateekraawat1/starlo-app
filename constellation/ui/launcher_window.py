@@ -4,22 +4,26 @@ Apple / macOS-inspired materialistic greeting, Spotify setup, and customization 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, List, Optional
+from uuid import uuid4
 
-from PySide6.QtCore import Qt, QPoint, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap
+from PySide6.QtCore import Qt, QPoint, QSize, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLayout,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QStackedWidget,
@@ -30,6 +34,7 @@ from PySide6.QtWidgets import (
 from constellation.config.models import (
     DEFAULT_REDIRECT_URI,
     AppearanceSettings,
+    CustomThemePreset,
     SpotifyCredentials,
     validate_redirect_uri,
 )
@@ -38,6 +43,7 @@ from constellation.ui.styles import LAUNCHER_STYLESHEET
 from constellation.ui.themes import (
     ANIMATION_BY_ID,
     ANIMATION_OPTIONS,
+    AUTO_FADE_OPTIONS,
     BORDER_MODES,
     FONT_SCALES,
     STARLIGHT_SPEEDS,
@@ -64,19 +70,75 @@ def _time_greeting() -> str:
     return "Good evening"
 
 
-def _preset_dot_icon(preset: ThemePreset) -> QIcon:
-    """Render a crisp dual-tone theme swatch dot for preset chips."""
+def _preset_dot_icon_hex(border_primary_hex: str, star_color_hex: str) -> QIcon:
+    """Render a crisp dual-tone theme swatch dot from hex colors."""
     pix = QPixmap(12, 12)
     pix.fill(Qt.transparent)
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(preset.border_primary))
+    painter.setBrush(QColor(border_primary_hex))
     painter.drawEllipse(1, 1, 10, 10)
-    painter.setBrush(QColor(preset.star_color))
+    painter.setBrush(QColor(star_color_hex))
     painter.drawEllipse(4, 4, 4, 4)
     painter.end()
     return QIcon(pix)
+
+
+def _preset_dot_icon(preset: ThemePreset) -> QIcon:
+    """Render a crisp dual-tone theme swatch dot for preset chips."""
+    return _preset_dot_icon_hex(preset.border_primary, preset.star_color)
+
+
+def _format_offset_ms(offset_ms: int) -> str:
+    """Format lyric offset in milliseconds as signed seconds (e.g. +0.00s)."""
+    return f"{offset_ms / 1000:+.2f}s"
+
+
+def _rounded_thumbnail_pixmap(art: QImage, size: int = 28, radius: float = 6.0) -> QPixmap:
+    """Create a crisp rounded square thumbnail pixmap from `art`."""
+    scaled = art.scaled(size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    x_off = max(0, (scaled.width() - size) // 2)
+    y_off = max(0, (scaled.height() - size) // 2)
+    cropped = scaled.copy(x_off, y_off, size, size)
+
+    out = QPixmap(size, size)
+    out.fill(Qt.transparent)
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.Antialiasing)
+    clip = QPainterPath()
+    clip.addRoundedRect(0, 0, size, size, radius, radius)
+    painter.setClipPath(clip)
+    painter.drawImage(0, 0, cropped)
+    painter.end()
+    return out
+
+
+class _CustomizeScrollArea(QScrollArea):
+    """Compact bounded scroll area keeping Customize balanced on 768p and 1080p screens."""
+
+    def __init__(self, target_height: int = 520, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._target_height = max(340, min(540, target_height))
+        self.setObjectName("CustomizeScroll")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.viewport().setAutoFillBackground(False)
+        self.setMaximumHeight(self._target_height)
+
+    def set_target_height(self, height: int) -> None:
+        self._target_height = max(340, min(540, height))
+        self.setMaximumHeight(self._target_height)
+        self.updateGeometry()
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, 0)
+
+    def sizeHint(self) -> QSize:
+        base = super().sizeHint()
+        return QSize(base.width(), self._target_height)
 
 
 class LauncherWindow(QWidget):
@@ -88,6 +150,10 @@ class LauncherWindow(QWidget):
     settings_changed = Signal(object)           # AppearanceSettings
     clear_cache_requested = Signal()
     quit_requested = Signal()
+    save_custom_preset_requested = Signal(object)   # CustomThemePreset
+    delete_custom_preset_requested = Signal(str)    # preset_id
+    export_themes_requested = Signal(str)           # file_path
+    import_themes_requested = Signal(str)           # file_path
 
     def __init__(
         self,
@@ -106,6 +172,8 @@ class LauncherWindow(QWidget):
         self._overlay_running = False
         self._syncing_controls = False
         self._preset_buttons: Dict[str, QPushButton] = {}
+        self._custom_preset_buttons: Dict[str, QPushButton] = {}
+        self._custom_presets: Dict[str, CustomThemePreset] = {}
 
         self.setWindowTitle("Verse")
         self.setWindowIcon(build_app_icon())
@@ -204,13 +272,39 @@ class LauncherWindow(QWidget):
         actions.addWidget(self.launch_btn, 1)
         root.addLayout(actions)
 
+        footer_box = QVBoxLayout()
+        footer_box.setSpacing(4)
+
+        now_playing_row = QHBoxLayout()
+        now_playing_row.setSpacing(8)
+        now_playing_row.setAlignment(Qt.AlignCenter)
+
+        self.now_playing_art_label = QLabel()
+        self.now_playing_art_label.setObjectName("FooterArt")
+        self.now_playing_art_label.setFixedSize(28, 28)
+        self.now_playing_art_label.setAccessibleName("Current track album artwork")
+        self.now_playing_art_label.hide()
+
         self.now_playing_label = QLabel(
             "Lyrics sync automatically via lrclib.net while Spotify plays on any device."
         )
         self.now_playing_label.setObjectName("FooterHint")
         self.now_playing_label.setAlignment(Qt.AlignCenter)
         self.now_playing_label.setWordWrap(True)
-        root.addWidget(self.now_playing_label)
+        self.now_playing_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+
+        now_playing_row.addWidget(self.now_playing_art_label)
+        now_playing_row.addWidget(self.now_playing_label)
+        footer_box.addLayout(now_playing_row)
+
+        self.hotkey_hint_label = QLabel(
+            "Hotkeys: Ctrl+Shift+V toggle overlay · Ctrl+Shift+M cycle style"
+        )
+        self.hotkey_hint_label.setObjectName("HotkeyHint")
+        self.hotkey_hint_label.setAlignment(Qt.AlignCenter)
+        footer_box.addWidget(self.hotkey_hint_label)
+
+        root.addLayout(footer_box)
 
     def _build_connection_page(self) -> QWidget:
         page = QWidget()
@@ -386,11 +480,19 @@ class LauncherWindow(QWidget):
         layout.addStretch(1)
         return page
 
+    def _compute_customize_scroll_height(self) -> int:
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return 520
+        avail_h = screen.availableGeometry().height()
+        return max(360, min(540, avail_h - 270))
+
     def _build_customize_page(self) -> QWidget:
         page = QWidget()
+        page.setObjectName("CustomizeContent")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 4, 0, 2)
-        layout.setSpacing(16)
+        layout.setContentsMargins(0, 4, 8, 4)
+        layout.setSpacing(13)
 
         self.preview_widget = MiniPreviewWidget(self._settings)
         layout.addWidget(self.preview_widget)
@@ -398,8 +500,8 @@ class LauncherWindow(QWidget):
         preset_card = QFrame()
         preset_card.setObjectName("MaterialCard")
         preset_layout = QVBoxLayout(preset_card)
-        preset_layout.setContentsMargins(20, 15, 20, 15)
-        preset_layout.setSpacing(10)
+        preset_layout.setContentsMargins(18, 13, 18, 13)
+        preset_layout.setSpacing(9)
 
         preset_hdr = QHBoxLayout()
         p_title = QLabel("Theme Presets")
@@ -414,9 +516,9 @@ class LauncherWindow(QWidget):
         preset_hdr.addWidget(reset_theme_btn)
         preset_layout.addLayout(preset_hdr)
 
-        preset_grid = QGridLayout()
-        preset_grid.setHorizontalSpacing(8)
-        preset_grid.setVerticalSpacing(8)
+        self._preset_grid = QGridLayout()
+        self._preset_grid.setHorizontalSpacing(8)
+        self._preset_grid.setVerticalSpacing(8)
         for idx, preset in enumerate(THEME_PRESETS):
             btn = QPushButton(preset.name)
             btn.setObjectName("PresetChip")
@@ -427,17 +529,57 @@ class LauncherWindow(QWidget):
             btn.clicked.connect(
                 lambda _checked=False, pid=preset.id: self._apply_preset(pid)
             )
-            preset_grid.addWidget(btn, idx // 3, idx % 3)
+            self._preset_grid.addWidget(btn, idx // 3, idx % 3)
             self._preset_buttons[preset.id] = btn
-        preset_layout.addLayout(preset_grid)
+        preset_layout.addLayout(self._preset_grid)
+
+        custom_actions = QHBoxLayout()
+        custom_actions.setSpacing(8)
+
+        self.save_preset_btn = QPushButton("Save Current...")
+        self.save_preset_btn.setObjectName("InlinePillBtn")
+        self.save_preset_btn.setAccessibleName("Save current theme as custom preset")
+        self.save_preset_btn.setToolTip("Save current colors as a custom theme preset")
+        self.save_preset_btn.setCursor(Qt.PointingHandCursor)
+        self.save_preset_btn.clicked.connect(self._on_save_custom_preset_clicked)
+
+        self.delete_preset_btn = QPushButton("Delete")
+        self.delete_preset_btn.setObjectName("InlinePillBtn")
+        self.delete_preset_btn.setAccessibleName("Delete selected custom preset")
+        self.delete_preset_btn.setToolTip("Delete the currently selected custom preset")
+        self.delete_preset_btn.setCursor(Qt.PointingHandCursor)
+        self.delete_preset_btn.setEnabled(False)
+        self.delete_preset_btn.clicked.connect(self._on_delete_custom_preset_clicked)
+
+        self.import_presets_btn = QPushButton("Import")
+        self.import_presets_btn.setObjectName("InlinePillBtn")
+        self.import_presets_btn.setAccessibleName("Import custom themes from JSON")
+        self.import_presets_btn.setToolTip("Import custom theme presets from a JSON file")
+        self.import_presets_btn.setCursor(Qt.PointingHandCursor)
+        self.import_presets_btn.clicked.connect(self._on_import_themes_clicked)
+
+        self.export_presets_btn = QPushButton("Export")
+        self.export_presets_btn.setObjectName("InlinePillBtn")
+        self.export_presets_btn.setAccessibleName("Export custom themes to JSON")
+        self.export_presets_btn.setToolTip("Export custom theme presets to a JSON file")
+        self.export_presets_btn.setCursor(Qt.PointingHandCursor)
+        self.export_presets_btn.clicked.connect(self._on_export_themes_clicked)
+
+        custom_actions.addWidget(self.save_preset_btn)
+        custom_actions.addWidget(self.delete_preset_btn)
+        custom_actions.addStretch(1)
+        custom_actions.addWidget(self.import_presets_btn)
+        custom_actions.addWidget(self.export_presets_btn)
+        preset_layout.addLayout(custom_actions)
+
         layout.addWidget(preset_card)
 
         color_card = QFrame()
         color_card.setObjectName("MaterialCard")
         color_grid = QGridLayout(color_card)
-        color_grid.setContentsMargins(20, 15, 20, 15)
+        color_grid.setContentsMargins(18, 13, 18, 13)
         color_grid.setHorizontalSpacing(18)
-        color_grid.setVerticalSpacing(11)
+        color_grid.setVerticalSpacing(10)
         color_grid.setColumnStretch(1, 1)
         color_grid.setColumnStretch(3, 1)
 
@@ -465,9 +607,9 @@ class LauncherWindow(QWidget):
         anim_card = QFrame()
         anim_card.setObjectName("MaterialCard")
         anim_grid = QGridLayout(anim_card)
-        anim_grid.setContentsMargins(20, 15, 20, 15)
+        anim_grid.setContentsMargins(18, 13, 18, 13)
         anim_grid.setHorizontalSpacing(16)
-        anim_grid.setVerticalSpacing(12)
+        anim_grid.setVerticalSpacing(10)
         anim_grid.setColumnStretch(1, 1)
         anim_grid.setColumnStretch(3, 1)
 
@@ -477,10 +619,18 @@ class LauncherWindow(QWidget):
         self.border_mode_combo = self._make_combo(BORDER_MODES, "Border Hue Style", 148)
         self.speed_combo = self._make_combo(STARLIGHT_SPEEDS, "Starlight Speed", 156)
         self.scale_combo = self._make_combo(FONT_SCALES, "Lyric Size", 148)
+        self.display_combo = self._make_combo([], "Target Display", 156)
+        self.display_combo.setToolTip("Select which display shows the Verse overlay")
+        self.refresh_screens()
+        self.auto_fade_combo = self._make_combo(AUTO_FADE_OPTIONS, "Pause Fade", 148)
+        self.auto_fade_combo.setToolTip(
+            "Automatically fade out overlay lyrics when playback is paused"
+        )
 
         for r, (l_txt, combo, r_txt, combo2) in enumerate((
             ("Lyric Animation", self.anim_combo, "Border Hue Style", self.border_mode_combo),
             ("Starlight Speed", self.speed_combo, "Lyric Size", self.scale_combo),
+            ("Display", self.display_combo, "Pause Fade", self.auto_fade_combo),
         )):
             lbl1 = QLabel(l_txt)
             lbl1.setObjectName("FieldLabel")
@@ -515,22 +665,72 @@ class LauncherWindow(QWidget):
 
         g_lbl = QLabel("Glow Intensity")
         g_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(g_lbl, 2, 0)
+        anim_grid.addWidget(g_lbl, 3, 0)
         glow_box = QHBoxLayout()
         glow_box.addWidget(self.glow_slider, 1)
         glow_box.addWidget(self.glow_val_lbl)
-        anim_grid.addLayout(glow_box, 2, 1)
+        anim_grid.addLayout(glow_box, 3, 1)
 
         o_lbl = QLabel("Backdrop Opacity")
         o_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(o_lbl, 2, 2)
+        anim_grid.addWidget(o_lbl, 3, 2)
         op_box = QHBoxLayout()
         op_box.addWidget(self.opacity_slider, 1)
         op_box.addWidget(self.opacity_val_lbl)
-        anim_grid.addLayout(op_box, 2, 3)
+        anim_grid.addLayout(op_box, 3, 3)
+
+        self.lyric_offset_slider = QSlider(Qt.Horizontal)
+        self.lyric_offset_slider.setObjectName("GlassSlider")
+        self.lyric_offset_slider.setAccessibleName("Lyric Sync Offset")
+        self.lyric_offset_slider.setToolTip("Adjust lyric timing offset (-2.00s to +2.00s)")
+        self.lyric_offset_slider.setRange(-2000, 2000)
+        self.lyric_offset_slider.setSingleStep(50)
+        self.lyric_offset_slider.setPageStep(250)
+        self.lyric_offset_slider.valueChanged.connect(self._on_customization_modified)
+        self.lyric_offset_val_lbl = QLabel("+0.00s")
+        self.lyric_offset_val_lbl.setObjectName("CardSubtitle")
+        self.lyric_offset_val_lbl.setMinimumWidth(48)
+        self.lyric_offset_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        sync_lbl = QLabel("Lyric Sync")
+        sync_lbl.setObjectName("FieldLabel")
+        anim_grid.addWidget(sync_lbl, 4, 0)
+        sync_box = QHBoxLayout()
+        sync_box.addWidget(self.lyric_offset_slider, 1)
+        sync_box.addWidget(self.lyric_offset_val_lbl)
+        anim_grid.addLayout(sync_box, 4, 1, 1, 3)
+
+        toggles_row = QHBoxLayout()
+        toggles_row.setSpacing(18)
+
+        self.album_sync_check = QCheckBox("Match colors to album art")
+        self.album_sync_check.setObjectName("GlassCheck")
+        self.album_sync_check.setAccessibleName("Match colors to album art")
+        self.album_sync_check.setToolTip(
+            "Automatically adapt overlay glow and lyric colors from album artwork"
+        )
+        self.album_sync_check.setCursor(Qt.PointingHandCursor)
+        self.album_sync_check.toggled.connect(self._on_customization_modified)
+
+        self.show_album_card_check = QCheckBox("Show floating track card")
+        self.show_album_card_check.setObjectName("GlassCheck")
+        self.show_album_card_check.setAccessibleName("Show floating track card")
+        self.show_album_card_check.setToolTip(
+            "Display the floating album art and track title card on the overlay"
+        )
+        self.show_album_card_check.setCursor(Qt.PointingHandCursor)
+        self.show_album_card_check.toggled.connect(self._on_customization_modified)
+
+        toggles_row.addWidget(self.album_sync_check)
+        toggles_row.addWidget(self.show_album_card_check)
+        toggles_row.addStretch(1)
+        anim_grid.addLayout(toggles_row, 5, 0, 1, 4)
 
         layout.addWidget(anim_card)
-        return page
+
+        self.customize_scroll = _CustomizeScrollArea(self._compute_customize_scroll_height())
+        self.customize_scroll.setWidget(page)
+        return self.customize_scroll
 
     def _make_combo(self, items, accessible_name: str, min_width: int) -> QComboBox:
         combo = QComboBox()
@@ -575,12 +775,71 @@ class LauncherWindow(QWidget):
             self._set_status_pill("Setup Required", connected=False)
         self._sync_stack_height()
 
+    def refresh_screens(self) -> None:
+        """Populate the Display selector from connected monitors."""
+        screens = QApplication.screens()
+        primary = QApplication.primaryScreen()
+        was_syncing = self._syncing_controls
+        self._syncing_controls = True
+        self.display_combo.blockSignals(True)
+        self.display_combo.clear()
+        if not screens:
+            self.display_combo.addItem("Display 1 (Primary)", 0)
+        else:
+            for idx, screen in enumerate(screens):
+                geo = screen.geometry()
+                suffix = " · Primary" if screen == primary else ""
+                label = f"Display {idx + 1} ({geo.width()}×{geo.height()}{suffix})"
+                self.display_combo.addItem(label, idx)
+        target = self._settings.target_screen_index if self._settings else 0
+        if self.display_combo.findData(target) < 0:
+            target = 0
+        self._select_combo_data(self.display_combo, target)
+        self.display_combo.blockSignals(False)
+        self._syncing_controls = was_syncing
+
+    def set_custom_presets(self, presets: List[CustomThemePreset]) -> None:
+        """Dynamically render saved custom theme preset chips in the preset grid."""
+        for btn in self._custom_preset_buttons.values():
+            self._preset_grid.removeWidget(btn)
+            self._preset_buttons.pop(btn.property("_preset_id"), None)
+            btn.hide()
+            btn.setParent(None)
+            btn.deleteLater()
+        self._custom_preset_buttons.clear()
+        self._custom_presets.clear()
+
+        offset = len(THEME_PRESETS)
+        for i, preset in enumerate(presets):
+            idx = offset + i
+            btn = QPushButton(preset.name)
+            btn.setObjectName("PresetChip")
+            btn.setProperty("_preset_id", preset.id)
+            btn.setIcon(_preset_dot_icon_hex(preset.border_primary_hex, preset.star_color_hex))
+            btn.setCheckable(True)
+            btn.setChecked(preset.id == self._settings.theme_id)
+            btn.setAccessibleName(f"{preset.name} custom theme preset")
+            btn.setToolTip(f"Apply custom theme {preset.name}")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(
+                lambda _checked=False, pid=preset.id: self._apply_preset(pid)
+            )
+            self._preset_grid.addWidget(btn, idx // 3, idx % 3)
+            self._preset_buttons[preset.id] = btn
+            self._custom_preset_buttons[preset.id] = btn
+            self._custom_presets[preset.id] = preset
+
+        self.delete_preset_btn.setEnabled(self._settings.theme_id in self._custom_presets)
+        self._update_style_summary(self._settings)
+        self._sync_stack_height()
+
     def _populate_settings(self, settings: AppearanceSettings) -> None:
         self._syncing_controls = True
         self._settings = settings
 
         for pid, btn in self._preset_buttons.items():
             btn.setChecked(pid == settings.theme_id)
+        self.delete_preset_btn.setEnabled(settings.theme_id in self._custom_presets)
 
         self.border_a_swatch.set_color_hex(settings.border_primary_hex)
         self.border_b_swatch.set_color_hex(settings.border_secondary_hex)
@@ -591,11 +850,18 @@ class LauncherWindow(QWidget):
         self._select_combo_data(self.border_mode_combo, settings.border_mode)
         self._select_combo_data(self.speed_combo, settings.starlight_speed)
         self._select_combo_data(self.scale_combo, settings.font_scale)
+        self._select_combo_data(self.display_combo, settings.target_screen_index)
+        self._select_combo_data(self.auto_fade_combo, settings.auto_fade_paused_sec)
 
         self.glow_slider.setValue(settings.glow_intensity)
         self.glow_val_lbl.setText(f"{settings.glow_intensity}%")
         self.opacity_slider.setValue(settings.background_opacity)
         self.opacity_val_lbl.setText(f"{settings.background_opacity}%")
+        self.lyric_offset_slider.setValue(settings.lyric_offset_ms)
+        self.lyric_offset_val_lbl.setText(_format_offset_ms(settings.lyric_offset_ms))
+
+        self.album_sync_check.setChecked(settings.album_sync_colors)
+        self.show_album_card_check.setChecked(settings.show_album_card)
 
         self.preview_widget.set_settings(settings)
         self._update_style_summary(settings)
@@ -610,7 +876,13 @@ class LauncherWindow(QWidget):
         anim_opt = ANIMATION_BY_ID.get(settings.animation_id)
         anim_name = anim_opt.name if anim_opt else "Constellation Stars"
         preset = THEME_BY_ID.get(settings.theme_id)
-        theme_name = preset.name if preset else "Custom Colors"
+        custom = self._custom_presets.get(settings.theme_id)
+        if preset is not None:
+            theme_name = preset.name
+        elif custom is not None:
+            theme_name = custom.name
+        else:
+            theme_name = "Custom Colors"
         self.active_style_summary.setText(f"{anim_name} · {theme_name} (editable live while playing)")
 
     def set_overlay_running(self, running: bool) -> None:
@@ -634,6 +906,8 @@ class LauncherWindow(QWidget):
             self.close_dot.setAccessibleName("Quit Verse")
 
     def _sync_stack_height(self) -> None:
+        if hasattr(self, "customize_scroll"):
+            self.customize_scroll.set_target_height(self._compute_customize_scroll_height())
         current_idx = self.stack.currentIndex()
         for idx in range(self.stack.count()):
             page = self.stack.widget(idx)
@@ -646,7 +920,7 @@ class LauncherWindow(QWidget):
         self.adjustSize()
 
     @staticmethod
-    def _select_combo_data(combo: QComboBox, value: str) -> None:
+    def _select_combo_data(combo: QComboBox, value: object) -> None:
         idx = combo.findData(value)
         if idx >= 0:
             combo.setCurrentIndex(idx)
@@ -654,27 +928,106 @@ class LauncherWindow(QWidget):
     def _on_tab_changed(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         self.preview_widget.set_active(index == 1)
+        if index == 1:
+            self.refresh_screens()
         self._sync_stack_height()
 
-    def _apply_preset(self, preset_id: str) -> None:
-        preset = THEME_BY_ID.get(preset_id)
-        if not preset:
-            return
-        updated = AppearanceSettings(
-            theme_id=preset.id,
-            border_primary_hex=preset.border_primary,
-            border_secondary_hex=preset.border_secondary,
-            star_color_hex=preset.star_color,
-            line_color_hex=preset.line_color,
+    def _collect_settings_from_controls(
+        self,
+        theme_id: str,
+        border_primary_hex: str,
+        border_secondary_hex: str,
+        star_color_hex: str,
+        line_color_hex: str,
+    ) -> AppearanceSettings:
+        screen_data = self.display_combo.currentData()
+        fade_data = self.auto_fade_combo.currentData()
+        return AppearanceSettings(
+            theme_id=theme_id,
+            border_primary_hex=border_primary_hex,
+            border_secondary_hex=border_secondary_hex,
+            star_color_hex=star_color_hex,
+            line_color_hex=line_color_hex,
             animation_id=self.anim_combo.currentData() or "constellation",
             border_mode=self.border_mode_combo.currentData() or "corner_roam",
             starlight_speed=self.speed_combo.currentData() or "balanced",
             glow_intensity=self.glow_slider.value(),
             background_opacity=self.opacity_slider.value(),
             font_scale=self.scale_combo.currentData() or "standard",
+            target_screen_index=screen_data if screen_data is not None else 0,
+            album_sync_colors=self.album_sync_check.isChecked(),
+            auto_fade_paused_sec=fade_data if fade_data is not None else 30,
+            lyric_offset_ms=self.lyric_offset_slider.value(),
+            show_album_card=self.show_album_card_check.isChecked(),
         )
+
+    def _apply_preset(self, preset_id: str) -> None:
+        preset = THEME_BY_ID.get(preset_id)
+        if preset is not None:
+            updated = self._collect_settings_from_controls(
+                theme_id=preset.id,
+                border_primary_hex=preset.border_primary,
+                border_secondary_hex=preset.border_secondary,
+                star_color_hex=preset.star_color,
+                line_color_hex=preset.line_color,
+            )
+        else:
+            custom = self._custom_presets.get(preset_id)
+            if custom is None:
+                return
+            updated = self._collect_settings_from_controls(
+                theme_id=custom.id,
+                border_primary_hex=custom.border_primary_hex,
+                border_secondary_hex=custom.border_secondary_hex,
+                star_color_hex=custom.star_color_hex,
+                line_color_hex=custom.line_color_hex,
+            )
         self._populate_settings(updated)
         self.settings_changed.emit(updated)
+
+    def _on_save_custom_preset_clicked(self) -> None:
+        name, ok = QInputDialog.getText(self, "Save Custom Theme", "Preset name:")
+        if not ok:
+            return
+        clean_name = name.strip()[:32]
+        if not clean_name:
+            return
+        preset = CustomThemePreset(
+            id=f"custom_{uuid4().hex[:10]}",
+            name=clean_name,
+            border_primary_hex=self.border_a_swatch.color_hex(),
+            border_secondary_hex=self.border_b_swatch.color_hex(),
+            star_color_hex=self.star_swatch.color_hex(),
+            line_color_hex=self.line_swatch.color_hex(),
+        )
+        self._settings.theme_id = preset.id
+        self.save_custom_preset_requested.emit(preset)
+
+    def _on_delete_custom_preset_clicked(self) -> None:
+        pid = self._settings.theme_id
+        if pid not in self._custom_presets:
+            return
+        self.delete_custom_preset_requested.emit(pid)
+
+    def _on_export_themes_clicked(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Custom Themes",
+            "verse-themes.json",
+            "JSON Files (*.json)",
+        )
+        if path:
+            self.export_themes_requested.emit(path)
+
+    def _on_import_themes_clicked(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Custom Themes",
+            "",
+            "JSON Files (*.json)",
+        )
+        if path:
+            self.import_themes_requested.emit(path)
 
     def _on_custom_color_picked(self) -> None:
         if self._syncing_controls:
@@ -682,6 +1035,7 @@ class LauncherWindow(QWidget):
         self._settings.theme_id = "custom"
         for btn in self._preset_buttons.values():
             btn.setChecked(False)
+        self.delete_preset_btn.setEnabled(False)
         self._on_customization_modified()
 
     def _on_customization_modified(self) -> None:
@@ -689,21 +1043,17 @@ class LauncherWindow(QWidget):
             return
         glow = self.glow_slider.value()
         opacity = self.opacity_slider.value()
+        offset_ms = self.lyric_offset_slider.value()
         self.glow_val_lbl.setText(f"{glow}%")
         self.opacity_val_lbl.setText(f"{opacity}%")
+        self.lyric_offset_val_lbl.setText(_format_offset_ms(offset_ms))
 
-        updated = AppearanceSettings(
+        updated = self._collect_settings_from_controls(
             theme_id=self._settings.theme_id,
             border_primary_hex=self.border_a_swatch.color_hex(),
             border_secondary_hex=self.border_b_swatch.color_hex(),
             star_color_hex=self.star_swatch.color_hex(),
             line_color_hex=self.line_swatch.color_hex(),
-            animation_id=self.anim_combo.currentData() or "constellation",
-            border_mode=self.border_mode_combo.currentData() or "corner_roam",
-            starlight_speed=self.speed_combo.currentData() or "balanced",
-            glow_intensity=glow,
-            background_opacity=opacity,
-            font_scale=self.scale_combo.currentData() or "standard",
         )
         self._settings = updated
         self.preview_widget.set_settings(updated)
@@ -716,7 +1066,29 @@ class LauncherWindow(QWidget):
         self.settings_changed.emit(defaults)
 
     def set_now_playing_status(self, text: str) -> None:
+        self.now_playing_art_label.clear()
+        self.now_playing_art_label.hide()
         self.now_playing_label.setText(text)
+
+    def set_now_playing_track(
+        self, track_name: str, artist_name: str, art: Optional[QImage] = None
+    ) -> None:
+        """Display the active track title, artist, and optional 28x28 rounded artwork."""
+        clean_track = track_name.strip()
+        clean_artist = artist_name.strip()
+        if clean_track and clean_artist:
+            self.now_playing_label.setText(f"{clean_track} — {clean_artist}")
+        elif clean_track:
+            self.now_playing_label.setText(clean_track)
+        else:
+            self.now_playing_label.setText("Spotify playback active")
+
+        if art is not None and not art.isNull():
+            self.now_playing_art_label.setPixmap(_rounded_thumbnail_pixmap(art, 28, 6.0))
+            self.now_playing_art_label.show()
+        else:
+            self.now_playing_art_label.clear()
+            self.now_playing_art_label.hide()
 
     def _set_status_pill(self, text: str, connected: bool, tone: str = "neutral") -> None:
         self.status_pill.setText(text)

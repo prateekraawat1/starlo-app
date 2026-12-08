@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from constellation.config.models import AppearanceSettings, SpotifyCredentials
+from constellation.config.models import AppearanceSettings, CustomThemePreset, SpotifyCredentials
 from constellation.ui.launcher_window import LauncherWindow
 from constellation.ui.widgets import ColorSwatchButton, MiniPreviewWidget, SegmentedControl
 
@@ -102,4 +102,188 @@ class TestLauncherWindow:
         )
         win._on_verify_finished(True, "Connected", session_creds)
         assert "saved" not in win.conn_summary.text().lower()
+        win.close()
+
+    def test_customize_new_controls_and_settings_roundtrip(self, qapp, tmp_path: Path):
+        initial = AppearanceSettings(
+            album_sync_colors=True,
+            lyric_offset_ms=-250,
+            auto_fade_paused_sec=0,
+            show_album_card=False,
+            target_screen_index=0,
+        )
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            initial,
+            str(tmp_path / ".spotify_cache"),
+        )
+        emitted = []
+        win.settings_changed.connect(emitted.append)
+
+        assert win.album_sync_check.isChecked() is True
+        assert win.show_album_card_check.isChecked() is False
+        assert win.lyric_offset_slider.value() == -250
+        assert win.lyric_offset_val_lbl.text() == "-0.25s"
+        assert win.lyric_offset_val_lbl.minimumWidth() >= 36
+        assert win.auto_fade_combo.currentData() == 0
+        assert win.display_combo.count() >= 1
+        assert win.display_combo.currentData() == 0
+        assert win.customize_scroll.maximumHeight() <= 540
+        assert win.album_sync_check.accessibleName()
+        assert win.show_album_card_check.accessibleName()
+        assert win.lyric_offset_slider.accessibleName()
+        assert win.auto_fade_combo.accessibleName()
+        assert win.display_combo.accessibleName()
+
+        # Modifying controls emits updated AppearanceSettings with all new fields
+        win.album_sync_check.setChecked(False)
+        win.show_album_card_check.setChecked(True)
+        win.lyric_offset_slider.setValue(350)
+        fade_15_idx = win.auto_fade_combo.findData(15)
+        assert fade_15_idx >= 0
+        win.auto_fade_combo.setCurrentIndex(fade_15_idx)
+
+        latest = emitted[-1]
+        assert latest.album_sync_colors is False
+        assert latest.show_album_card is True
+        assert latest.lyric_offset_ms == 350
+        assert win.lyric_offset_val_lbl.text() == "+0.35s"
+        assert latest.auto_fade_paused_sec == 15
+
+        # Preset selection preserves new customize controls
+        win._apply_preset("aurora_mint")
+        after_preset = emitted[-1]
+        assert after_preset.theme_id == "aurora_mint"
+        assert after_preset.lyric_offset_ms == 350
+        assert after_preset.auto_fade_paused_sec == 15
+        assert after_preset.show_album_card is True
+
+        # Reset defaults restores defaults cleanly
+        win._reset_appearance_defaults()
+        after_reset = emitted[-1]
+        assert after_reset == AppearanceSettings()
+        assert win.lyric_offset_val_lbl.text() == "+0.00s"
+        win.close()
+
+    def test_target_screen_index_with_multiple_screens_and_external_sync(self, qapp, tmp_path: Path):
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        # Simulate a second display entry and verify external sync updates combo
+        win.display_combo.addItem("Display 2 (2560×1440)", 1)
+        win.apply_external_settings(AppearanceSettings(target_screen_index=1, auto_fade_paused_sec=60))
+        assert win.display_combo.currentData() == 1
+        assert win.auto_fade_combo.currentData() == 60
+        win.close()
+
+    def test_custom_presets_render_select_and_delete(self, qapp, tmp_path: Path):
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        presets = [
+            CustomThemePreset(
+                id="custom_neon",
+                name="Neon Dusk",
+                border_primary_hex="#ff33aa",
+                border_secondary_hex="#3344ff",
+                star_color_hex="#ffe0f5",
+                line_color_hex="#b599ff",
+            ),
+            CustomThemePreset(
+                id="custom_forest",
+                name="Forest Glow",
+                border_primary_hex="#22cc88",
+                border_secondary_hex="#116644",
+                star_color_hex="#aaffdd",
+                line_color_hex="#66ddaa",
+            ),
+        ]
+        win.set_custom_presets(presets)
+        assert "custom_neon" in win._preset_buttons
+        assert "custom_forest" in win._preset_buttons
+        assert win.delete_preset_btn.isEnabled() is False
+
+        deleted = []
+        win.delete_custom_preset_requested.connect(deleted.append)
+
+        win._apply_preset("custom_neon")
+        assert win._preset_buttons["custom_neon"].isChecked() is True
+        assert win.delete_preset_btn.isEnabled() is True
+        assert win.border_a_swatch.color_hex().lower() == "#ff33aa"
+        assert "Neon Dusk" in win.active_style_summary.text()
+
+        win.delete_preset_btn.click()
+        assert deleted == ["custom_neon"]
+
+        # Re-setting with only remaining preset removes deleted chip
+        win.set_custom_presets([presets[1]])
+        assert "custom_neon" not in win._preset_buttons
+        assert "custom_forest" in win._preset_buttons
+        win.close()
+
+    def test_now_playing_track_with_artwork_and_hotkey_hint(self, qapp, tmp_path: Path):
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        assert "Ctrl+Shift+V" in win.hotkey_hint_label.text()
+        assert "Ctrl+Shift+M" in win.hotkey_hint_label.text()
+        assert win.now_playing_art_label.isHidden()
+
+        art = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
+        art.fill(0xFF3A84FF)
+        win.set_now_playing_track("Midnight City", "M83", art)
+        assert not win.now_playing_art_label.isHidden()
+        pix = win.now_playing_art_label.pixmap()
+        assert pix is not None and not pix.isNull()
+        assert pix.width() == 28 and pix.height() == 28
+        assert "Midnight City" in win.now_playing_label.text()
+        assert "M83" in win.now_playing_label.text()
+
+        # Clearing art hides thumbnail
+        win.set_now_playing_track("Instrumental", "Artist", None)
+        assert win.now_playing_art_label.isHidden()
+
+        # Status text also hides thumbnail
+        win.set_now_playing_track("Midnight City", "M83", art)
+        assert not win.now_playing_art_label.isHidden()
+        win.set_now_playing_status("Spotify paused")
+        assert win.now_playing_art_label.isHidden()
+        assert win.now_playing_label.text() == "Spotify paused"
+        win.close()
+
+    def test_custom_preset_save_export_import_signals(self, qapp, tmp_path: Path, monkeypatch):
+        from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        saved = []
+        exported = []
+        imported = []
+        win.save_custom_preset_requested.connect(saved.append)
+        win.export_themes_requested.connect(exported.append)
+        win.import_themes_requested.connect(imported.append)
+
+        monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("Ocean Vibe", True))
+        win.save_preset_btn.click()
+        assert len(saved) == 1
+        assert saved[0].name == "Ocean Vibe"
+        assert saved[0].border_primary_hex == win.border_a_swatch.color_hex()
+
+        out_path = str(tmp_path / "themes.json")
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (out_path, "JSON"))
+        win.export_presets_btn.click()
+        assert exported == [out_path]
+
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (out_path, "JSON"))
+        win.import_presets_btn.click()
+        assert imported == [out_path]
         win.close()

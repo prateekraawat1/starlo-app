@@ -1,15 +1,17 @@
-"""Integration tests for AppController lifecycle, pause optimization, and settings sync."""
+"""Integration tests for AppController lifecycle, hotkeys, album sync, and pause fade."""
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import pytest
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from constellation.config.models import AppearanceSettings, SpotifyCredentials
+from constellation.config.models import AppearanceSettings, CustomThemePreset, SpotifyCredentials
 from constellation.config.store import ConfigStore
 from constellation.services.controller import AppController
 from constellation.services.lyrics_service import Line, Word
@@ -22,21 +24,23 @@ def qapp():
     yield app
 
 
-def test_controller_lifecycle_and_paused_tick_skips_redundant_repaints(
-    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def _make_controller(qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppController:
     monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
     monkeypatch.setattr("constellation.services.controller.ConfigStore", lambda: ConfigStore(tmp_path / "appdata"))
     monkeypatch.setattr("constellation.services.controller.QSystemTrayIcon.isSystemTrayAvailable", lambda: False)
-
     ctrl = AppController(qapp)
+    monkeypatch.setattr(ctrl, "_start_polling", lambda: None)
+    return ctrl
+
+
+def test_controller_lifecycle_and_paused_tick_skips_redundant_repaints(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctrl = _make_controller(qapp, tmp_path, monkeypatch)
     ctrl.start()
 
     creds = SpotifyCredentials("cid_123456", "sec_123456", remember_credentials=False)
-    settings = AppearanceSettings(animation_id="kinetic_stack")
-
-    # Avoid starting real Spotify polling thread in unit test.
-    monkeypatch.setattr(ctrl, "_start_polling", lambda: None)
+    settings = AppearanceSettings(animation_id="kinetic_stack", auto_fade_paused_sec=0)
     ctrl.launch_overlay(creds, settings)
 
     assert ctrl._overlay is not None
@@ -73,4 +77,80 @@ def test_controller_lifecycle_and_paused_tick_skips_redundant_repaints(
     assert ctrl._settings.animation_id == "album_kinetic"
     assert ctrl._launcher._settings.animation_id == "album_kinetic"
 
+    ctrl.shutdown()
+
+
+def test_controller_lyric_offset_album_sync_and_pause_fade(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctrl = _make_controller(qapp, tmp_path, monkeypatch)
+    creds = SpotifyCredentials("cid_123456", "sec_123456", remember_credentials=False)
+    settings = AppearanceSettings(
+        album_sync_colors=True,
+        lyric_offset_ms=500,
+        auto_fade_paused_sec=15,
+    )
+    ctrl.launch_overlay(creds, settings)
+
+    art = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
+    art.fill(QColor(220, 60, 110))
+    ctrl._on_playback_updated(
+        PlaybackState(
+            track_id="t2",
+            track_name="Neon",
+            artist_name="Artist",
+            duration_ms=20000,
+            progress_ms=1000,
+            is_playing=False,
+            fetched_at=0.0,
+        )
+    )
+    ctrl._on_album_art_updated("t2", art)
+    assert ctrl._overlay._album_palette_override is not None
+
+    line1 = Line([Word("Early", 500, 1200)], 500, 1200)
+    line2 = Line([Word("Shifted", 1200, 2000)], 1200, 2000)
+    ctrl._on_lyrics_updated("t2", [line1, line2])
+
+    # Simulate paused beyond 15s + 1.5s ramp.
+    ctrl._paused_since = time.monotonic() - 20.0
+    ctrl._tick()
+    assert ctrl._overlay._progress_ms == 1500
+    assert ctrl._overlay._line is line2
+    assert ctrl._overlay._idle_fade == pytest.approx(0.15, abs=0.01)
+
+    # Hotkey cycle advances animation mode.
+    ctrl._on_hotkey_cycle_animation()
+    assert ctrl._settings.animation_id == "kinetic_stack"
+
+    ctrl.shutdown()
+
+
+def test_controller_custom_preset_save_delete_export_import(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctrl = _make_controller(qapp, tmp_path, monkeypatch)
+    preset = CustomThemePreset(
+        id="custom_demo",
+        name="My Sunset",
+        border_primary_hex="#ff6b6b",
+        border_secondary_hex="#ffa36b",
+        star_color_hex="#ffe082",
+        line_color_hex="#ffccd5",
+    )
+    ctrl._on_save_custom_preset(preset)
+    assert len(ctrl._custom_presets) == 1
+    assert ctrl._settings.theme_id == "custom_demo"
+
+    bundle = tmp_path / "themes.json"
+    ctrl._on_export_themes(str(bundle))
+    assert bundle.is_file()
+
+    ctrl._on_delete_custom_preset("custom_demo")
+    assert ctrl._custom_presets == []
+    assert ctrl._settings.theme_id == "custom"
+
+    ctrl._on_import_themes(str(bundle))
+    assert len(ctrl._custom_presets) == 1
+    assert ctrl._custom_presets[0].name == "My Sunset"
     ctrl.shutdown()

@@ -29,6 +29,7 @@ env/
 build/
 dist/
 *.spec
+!Verse.spec
 
 # Logs & local caches
 *.log

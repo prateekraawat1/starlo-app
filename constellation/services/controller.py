@@ -1,17 +1,24 @@
 """
 Application controller coordinating persistent config, background Spotify sync,
-system tray integration, launcher window, and fullscreen overlay.
+global hotkeys, adaptive album palette, system tray, launcher, and fullscreen overlay.
 """
 from __future__ import annotations
 
+import time
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from constellation.config.models import AppearanceSettings, SpotifyCredentials
+from constellation.config.models import (
+    AppearanceSettings,
+    CustomThemePreset,
+    SpotifyCredentials,
+)
 from constellation.config.store import ConfigStore
+from constellation.services.hotkeys import GlobalHotkeyManager
 from constellation.services.lyrics_service import Line, LyricsService, current_line
 from constellation.services.spotify_service import (
     PlaybackState,
@@ -21,7 +28,11 @@ from constellation.services.spotify_service import (
 from constellation.ui.control_pill import OverlayControlPill
 from constellation.ui.launcher_window import LauncherWindow
 from constellation.ui.overlay_window import ConstellationOverlay
-from constellation.ui.themes import build_app_icon
+from constellation.ui.palette import extract_album_palette
+from constellation.ui.themes import ANIMATION_OPTIONS, build_app_icon
+
+_PAUSE_FADE_RAMP_SEC = 1.5
+_PAUSE_MIN_FADE = 0.15
 
 
 class AppController(QObject):
@@ -33,23 +44,36 @@ class AppController(QObject):
         self._store = ConfigStore()
         self._creds = self._store.load_credentials()
         self._settings = self._store.load_settings()
+        self._custom_presets: List[CustomThemePreset] = self._store.load_custom_presets()
         self._lyrics_service = LyricsService()
 
         self._playback_state: Optional[PlaybackState] = None
         self._lines: List[Line] = []
         self._album_art: Optional[QImage] = None
+        self._cached_album_palette: Optional[Tuple[str, str, str, str]] = None
+        self._is_synced: bool = True
+        self._is_instrumental: bool = False
+        self._last_track_id: Optional[str] = None
+        self._paused_since: Optional[float] = None
+        self._idle_fade: float = 1.0
+
         self._poll_worker: Optional[PlaybackSyncWorker] = None
-        self._last_render_key: Optional[Tuple[Optional[int], int]] = None
+        self._last_render_key: Optional[Tuple[Optional[int], int, float]] = None
 
         self._launcher = LauncherWindow(
             self._creds, self._settings, str(self._store.cache_path)
         )
+        self._launcher.set_custom_presets(self._custom_presets)
         self._launcher.launch_requested.connect(self.launch_overlay)
         self._launcher.stop_overlay_requested.connect(self._on_stop_from_launcher)
         self._launcher.hide_to_overlay_requested.connect(self._launcher.hide)
         self._launcher.settings_changed.connect(self.apply_settings)
         self._launcher.clear_cache_requested.connect(self._store.clear_cache)
         self._launcher.quit_requested.connect(self.shutdown)
+        self._launcher.save_custom_preset_requested.connect(self._on_save_custom_preset)
+        self._launcher.delete_custom_preset_requested.connect(self._on_delete_custom_preset)
+        self._launcher.export_themes_requested.connect(self._on_export_themes)
+        self._launcher.import_themes_requested.connect(self._on_import_themes)
 
         self._overlay: Optional[ConstellationOverlay] = None
         self._control_pill: Optional[OverlayControlPill] = None
@@ -57,6 +81,13 @@ class AppController(QObject):
         self._tick_timer = QTimer(self)
         self._tick_timer.setTimerType(Qt.PreciseTimer)
         self._tick_timer.timeout.connect(self._tick)
+
+        self._hotkeys = GlobalHotkeyManager(self)
+        self._hotkeys.toggle_overlay_triggered.connect(self._on_hotkey_toggle_overlay)
+        self._hotkeys.cycle_animation_triggered.connect(self._on_hotkey_cycle_animation)
+
+        self._app.screenAdded.connect(self._on_screens_changed)
+        self._app.screenRemoved.connect(self._on_screens_changed)
 
         self._tray: Optional[QSystemTrayIcon] = None
         self._setup_tray()
@@ -94,6 +125,27 @@ class AppController(QObject):
         else:
             self.show_launcher()
 
+    def _on_hotkey_toggle_overlay(self) -> None:
+        self._on_tray_overlay_triggered()
+
+    def _on_hotkey_cycle_animation(self) -> None:
+        option_ids = [opt.id for opt in ANIMATION_OPTIONS]
+        if not option_ids:
+            return
+        try:
+            idx = option_ids.index(self._settings.animation_id)
+            next_id = option_ids[(idx + 1) % len(option_ids)]
+        except ValueError:
+            next_id = option_ids[0]
+        self._on_quick_animation_selected(next_id)
+
+    def _on_screens_changed(self, _screen=None) -> None:
+        self._launcher.refresh_screens()
+        if self._overlay is not None:
+            self._overlay.set_target_screen(self._settings.target_screen_index)
+        if self._control_pill is not None:
+            self._control_pill.set_target_screen(self._settings.target_screen_index)
+
     def _sync_tray_label(self) -> None:
         if hasattr(self, "_tray_overlay_action"):
             running = self._overlay is not None and self._overlay.isVisible()
@@ -106,10 +158,12 @@ class AppController(QObject):
             self.show_launcher()
 
     def start(self) -> None:
+        self._hotkeys.install(self._app)
         self._launcher.show()
 
     def show_launcher(self) -> None:
         running = self._overlay is not None and self._overlay.isVisible()
+        self._launcher.refresh_screens()
         self._launcher.set_overlay_running(running)
         self._launcher.show()
         self._launcher.raise_()
@@ -126,13 +180,81 @@ class AppController(QObject):
         self.apply_settings(updated)
         self._launcher.apply_external_settings(updated)
 
+    def _sync_overlay_album_palette(self) -> None:
+        if self._overlay is None:
+            return
+        if self._settings.album_sync_colors and self._album_art is not None:
+            if self._cached_album_palette is None:
+                self._cached_album_palette = extract_album_palette(self._album_art)
+            self._overlay.set_album_palette(self._cached_album_palette)
+        else:
+            self._overlay.set_album_palette(None)
+
+    def _on_save_custom_preset(self, preset: CustomThemePreset) -> None:
+        self._custom_presets = self._store.save_custom_preset(preset)
+        self._launcher.set_custom_presets(self._custom_presets)
+        updated = AppearanceSettings.from_dict(
+            {
+                **self._settings.to_dict(),
+                "theme_id": preset.id,
+                "border_primary_hex": preset.border_primary_hex,
+                "border_secondary_hex": preset.border_secondary_hex,
+                "star_color_hex": preset.star_color_hex,
+                "line_color_hex": preset.line_color_hex,
+            }
+        )
+        self.apply_settings(updated)
+        self._launcher.apply_external_settings(updated)
+
+    def _on_delete_custom_preset(self, preset_id: str) -> None:
+        self._custom_presets = self._store.delete_custom_preset(preset_id)
+        if self._settings.theme_id == preset_id:
+            self._settings.theme_id = "custom"
+            self._store.save_settings(self._settings)
+        self._launcher.set_custom_presets(self._custom_presets)
+        self._launcher.apply_external_settings(self._settings)
+
+    def _on_export_themes(self, file_path: str) -> None:
+        try:
+            self._store.export_theme_bundle(
+                Path(file_path), self._settings, self._custom_presets
+            )
+            self._launcher._show_feedback("Theme bundle exported.", tone="success")
+        except OSError:
+            self._launcher._show_feedback(
+                "Could not export themes to the selected path.", tone="error"
+            )
+
+    def _on_import_themes(self, file_path: str) -> None:
+        imported_settings, imported_presets = self._store.import_theme_bundle(Path(file_path))
+        if imported_settings is None and not imported_presets:
+            self._launcher._show_feedback(
+                "No valid theme data found in that JSON file.", tone="error"
+            )
+            return
+
+        for preset in imported_presets:
+            self._custom_presets = self._store.save_custom_preset(preset)
+        self._launcher.set_custom_presets(self._custom_presets)
+
+        if imported_settings is not None:
+            self.apply_settings(imported_settings)
+            self._launcher.apply_external_settings(imported_settings)
+        self._launcher._show_feedback(
+            f"Imported {len(imported_presets)} custom preset(s).", tone="success"
+        )
+
     def apply_settings(self, settings: AppearanceSettings) -> None:
         self._settings = settings
         self._store.save_settings(settings)
+        self._last_render_key = None
         if self._overlay is not None:
             self._overlay.set_appearance(settings)
+            self._overlay.set_target_screen(settings.target_screen_index)
+            self._sync_overlay_album_palette()
         if self._control_pill is not None:
             self._control_pill.set_current_animation(settings.animation_id)
+            self._control_pill.set_target_screen(settings.target_screen_index)
 
     def launch_overlay(
         self, creds: SpotifyCredentials, settings: AppearanceSettings
@@ -142,6 +264,8 @@ class AppController(QObject):
         self._store.save_credentials(creds)
         self._store.save_settings(settings)
         self._last_render_key = None
+        self._paused_since = None
+        self._idle_fade = 1.0
 
         self._launcher.hide()
 
@@ -149,8 +273,20 @@ class AppController(QObject):
             self._overlay = ConstellationOverlay(settings)
         else:
             self._overlay.set_appearance(settings)
+        self._overlay.set_target_screen(settings.target_screen_index)
+        self._overlay.set_idle_fade(1.0)
+        if self._lines:
+            self._overlay.set_lines(self._lines)
         if self._album_art is not None:
             self._overlay.set_album_art(self._album_art)
+        if self._playback_state is not None:
+            self._overlay.set_track_info(
+                self._playback_state.track_name,
+                self._playback_state.artist_name,
+                self._is_synced,
+                self._is_instrumental,
+            )
+        self._sync_overlay_album_palette()
         self._overlay.show()
 
         if self._control_pill is None:
@@ -162,6 +298,7 @@ class AppController(QObject):
             )
         else:
             self._control_pill.set_current_animation(settings.animation_id)
+        self._control_pill.set_target_screen(settings.target_screen_index)
         self._control_pill.show()
         self._launcher.set_overlay_running(True)
 
@@ -174,6 +311,8 @@ class AppController(QObject):
         self._tick_timer.stop()
         self._stop_polling()
         self._last_render_key = None
+        self._paused_since = None
+        self._idle_fade = 1.0
         if self._control_pill is not None:
             self._control_pill.hide()
         if self._overlay is not None:
@@ -191,8 +330,9 @@ class AppController(QObject):
         )
         worker.playback_updated.connect(self._on_playback_updated)
         worker.lyrics_updated.connect(self._on_lyrics_updated)
+        worker.lyrics_meta_updated.connect(self._on_lyrics_meta_updated)
         worker.album_art_updated.connect(self._on_album_art_updated)
-        worker.status_changed.connect(self._launcher.set_now_playing_status)
+        worker.status_changed.connect(self._on_worker_status_changed)
         worker.error_occurred.connect(self._on_poll_error)
         worker.start()
         self._poll_worker = worker
@@ -207,37 +347,110 @@ class AppController(QObject):
                 worker.wait(500)
             worker.deleteLater()
 
+    def _on_worker_status_changed(self, text: str) -> None:
+        if self._playback_state is None:
+            self._launcher.set_now_playing_status(text)
+        else:
+            self._launcher.set_now_playing_track(text, "", self._album_art)
+
     def _on_playback_updated(self, state: Optional[PlaybackState]) -> None:
         self._playback_state = state
         self._last_render_key = None
-        if state is None and self._overlay is not None:
-            self._overlay.set_state(None, 0)
+        if state is None:
+            self._paused_since = None
+            self._idle_fade = 1.0
+            if self._overlay is not None:
+                self._overlay.set_idle_fade(1.0)
+                self._overlay.set_state(None, 0)
+            return
+
+        if state.is_playing:
+            self._paused_since = None
+            if self._idle_fade != 1.0:
+                self._idle_fade = 1.0
+                if self._overlay is not None:
+                    self._overlay.set_idle_fade(1.0)
+        elif self._paused_since is None:
+            self._paused_since = time.monotonic()
+
+        if state.track_id != self._last_track_id:
+            self._last_track_id = state.track_id
+            self._is_synced = True
+            self._is_instrumental = False
+            self._launcher.set_now_playing_track(
+                state.track_name, state.artist_name, self._album_art
+            )
+            if self._overlay is not None:
+                self._overlay.set_track_info(
+                    state.track_name, state.artist_name, True, False
+                )
 
     def _on_lyrics_updated(self, _track_id: str, lines: List[Line]) -> None:
         self._lines = lines
         self._last_render_key = None
+        if self._overlay is not None:
+            self._overlay.set_lines(lines)
+
+    def _on_lyrics_meta_updated(
+        self, _track_id: str, is_synced: bool, is_instrumental: bool
+    ) -> None:
+        self._is_synced = is_synced
+        self._is_instrumental = is_instrumental
+        if self._overlay is not None and self._playback_state is not None:
+            self._overlay.set_track_info(
+                self._playback_state.track_name,
+                self._playback_state.artist_name,
+                is_synced,
+                is_instrumental,
+            )
 
     def _on_album_art_updated(self, _track_id: str, image: Optional[QImage]) -> None:
         self._album_art = image
+        self._cached_album_palette = None
+        if self._playback_state is not None:
+            self._launcher.set_now_playing_track(
+                self._playback_state.track_name,
+                self._playback_state.artist_name,
+                image,
+            )
         if self._overlay is not None:
             self._overlay.set_album_art(image)
+            self._sync_overlay_album_palette()
 
     def _on_poll_error(self, message: str) -> None:
         self._launcher.set_now_playing_status(f"Sync paused: {message}")
+
+    def _compute_pause_fade(self, is_playing: bool) -> float:
+        fade_sec = self._settings.auto_fade_paused_sec
+        if is_playing or fade_sec <= 0 or self._paused_since is None:
+            return 1.0
+        paused_elapsed = time.monotonic() - self._paused_since
+        if paused_elapsed <= fade_sec:
+            return 1.0
+        t = min(1.0, (paused_elapsed - fade_sec) / _PAUSE_FADE_RAMP_SEC)
+        return round(1.0 - (1.0 - _PAUSE_MIN_FADE) * t, 3)
 
     def _tick(self) -> None:
         state = self._playback_state
         if state is None or self._overlay is None:
             return
-        progress_ms = SpotifyClient.estimated_progress_ms(state)
+
+        target_fade = self._compute_pause_fade(state.is_playing)
+        if abs(target_fade - self._idle_fade) > 1e-4:
+            self._idle_fade = target_fade
+            self._overlay.set_idle_fade(target_fade)
+
+        raw_progress = SpotifyClient.estimated_progress_ms(state)
+        progress_ms = max(0, raw_progress + self._settings.lyric_offset_ms)
         line = current_line(self._lines, progress_ms)
-        render_key = (id(line) if line is not None else None, progress_ms)
+        render_key = (id(line) if line is not None else None, progress_ms, self._idle_fade)
         if not state.is_playing and render_key == self._last_render_key:
             return
         self._last_render_key = render_key
         self._overlay.set_state(line, progress_ms)
 
     def shutdown(self) -> None:
+        self._hotkeys.uninstall(self._app)
         self.stop_overlay()
         self._launcher.shutdown_workers()
         if self._control_pill is not None:

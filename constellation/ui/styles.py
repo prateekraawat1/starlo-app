@@ -267,4 +267,36 @@ QLabel {
     font-size: 11px;
     color: rgba(205, 218, 244, 195);
 }
+#HotkeyHint {
+    font-size: 10.5px;
+    color: rgba(188, 204, 236, 150);
+}
+#FooterArt {
+    background: transparent;
+    border-radius: 6px;
+}
+#CustomizeScroll, #CustomizeScroll > QWidget, #CustomizeContent {
+    background: transparent;
+    border: none;
+}
+#CustomizeScroll QScrollBar:vertical {
+    background: transparent;
+    width: 6px;
+    margin: 4px 0 4px 2px;
+}
+#CustomizeScroll QScrollBar::handle:vertical {
+    background: rgba(255, 255, 255, 48);
+    border-radius: 3px;
+    min-height: 28px;
+}
+#CustomizeScroll QScrollBar::handle:vertical:hover {
+    background: rgba(255, 255, 255, 88);
+}
+#CustomizeScroll QScrollBar::add-line:vertical,
+#CustomizeScroll QScrollBar::sub-line:vertical,
+#CustomizeScroll QScrollBar::add-page:vertical,
+#CustomizeScroll QScrollBar::sub-page:vertical {
+    background: transparent;
+    height: 0px;
+}
 """
