@@ -102,15 +102,15 @@ class OverlayControlPill(QWidget):
 
         if on_settings is not None:
             settings_btn = QPushButton("Settings")
-            settings_btn.setToolTip("Open Constellation Setup & Customize")
+            settings_btn.setToolTip("Open Verci Setup & Customize")
             settings_btn.setCursor(Qt.PointingHandCursor)
             settings_btn.setStyleSheet(pill_btn_qss)
             settings_btn.clicked.connect(on_settings)
             layout.addWidget(settings_btn)
 
         exit_btn = QPushButton("Exit")
-        exit_btn.setToolTip("Quit Constellation Lyrics")
-        exit_btn.setAccessibleName("Exit Constellation Lyrics")
+        exit_btn.setToolTip("Quit Verci")
+        exit_btn.setAccessibleName("Exit Verci")
         exit_btn.setCursor(Qt.PointingHandCursor)
         exit_btn.setStyleSheet(
             'QPushButton { color: #fff; background: rgba(255, 255, 255, 18); '

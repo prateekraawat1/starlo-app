@@ -1,4 +1,4 @@
-# Local credentials, tokens, and user preferences (stored in %APPDATA%\ConstellationLyrics)
+# Local credentials, tokens, and user preferences (stored in %APPDATA%\Verci)
 config.json
 credentials.json
 settings.json

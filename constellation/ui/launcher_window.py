@@ -88,7 +88,7 @@ class LauncherWindow(QWidget):
         self._syncing_controls = False
         self._preset_buttons: Dict[str, QPushButton] = {}
 
-        self.setWindowTitle("Constellation Lyrics")
+        self.setWindowTitle("Verci")
         self.setWindowIcon(build_app_icon())
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -134,7 +134,7 @@ class LauncherWindow(QWidget):
         self.close_dot = QPushButton("")
         self.close_dot.setObjectName("TrafficClose")
         self.close_dot.setFixedSize(13, 13)
-        self.close_dot.setToolTip("Quit Constellation Lyrics")
+        self.close_dot.setToolTip("Quit Verci")
         self.close_dot.clicked.connect(self._on_close_dot_clicked)
 
         self.min_dot = QPushButton("")
@@ -173,7 +173,7 @@ class LauncherWindow(QWidget):
         self.test_btn.setFixedHeight(48)
         self.test_btn.clicked.connect(self._on_secondary_clicked)
 
-        self.launch_btn = QPushButton("Launch Constellation Overlay")
+        self.launch_btn = QPushButton("Launch Verci Overlay")
         self.launch_btn.setObjectName("PrimaryButton")
         self.launch_btn.setCursor(Qt.PointingHandCursor)
         self.launch_btn.setFixedHeight(48)
@@ -757,7 +757,7 @@ class LauncherWindow(QWidget):
             self.form_container.hide()
             self.toggle_edit_btn.setText("Edit Details")
             self.toggle_edit_btn.show()
-            self.launch_btn.setText("Launch Constellation Overlay")
+            self.launch_btn.setText("Launch Verci Overlay")
 
             client = SpotifyClient(
                 creds.client_id,
@@ -830,9 +830,9 @@ class LauncherWindow(QWidget):
         else:
             self.test_btn.setText("Test Connection")
             self.launch_btn.setText(
-                "Launch Constellation Overlay" if self._creds.is_complete else "Save && Launch Overlay"
+                "Launch Verci Overlay" if self._creds.is_complete else "Save && Launch Overlay"
             )
-            self.close_dot.setToolTip("Quit Constellation Lyrics")
+            self.close_dot.setToolTip("Quit Verci")
 
     def _sync_stack_height(self) -> None:
         current_idx = self.stack.currentIndex()

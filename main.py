@@ -1,5 +1,5 @@
 """
-Constellation Lyrics — Windows desktop entrypoint.
+Verci — Windows desktop entrypoint.
 
 Run: python main.py
 """
@@ -15,7 +15,7 @@ from constellation import __app_id__, __app_name__
 from constellation.services.controller import AppController
 from constellation.ui.themes import build_app_icon
 
-_INSTANCE_SERVER_NAME = "ConstellationLyricsSingleInstanceSocket"
+_INSTANCE_SERVER_NAME = "VerciSingleInstanceSocket"
 
 
 def _set_windows_app_id() -> None:

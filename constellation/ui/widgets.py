@@ -62,7 +62,7 @@ class GlassShell(QWidget):
 
 
 class SparkleIcon(QWidget):
-    """Rounded Apple-style app icon badge featuring Constellation's 4-point star."""
+    """Rounded Apple-style app icon badge featuring Verci's 4-point star."""
 
     def __init__(self, size: int = 56, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -148,7 +148,7 @@ class ColorSwatchButton(QPushButton):
 
 
 class MiniPreviewWidget(QWidget):
-    """Animated miniature preview of the Constellation & Beat Glow appearance."""
+    """Animated miniature preview of Verci's lyric & Beat Glow appearance."""
 
     def __init__(self, settings: AppearanceSettings, parent: Optional[QWidget] = None):
         super().__init__(parent)
