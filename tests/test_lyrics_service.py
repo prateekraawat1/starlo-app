@@ -48,6 +48,14 @@ class TestParseLrc:
         assert len(lines) == 1
         assert lines[0].text == "Normal line"
 
+    def test_applies_lrc_offset_tag_and_caps_long_gap_word_pacing(self):
+        lrc = "[offset:-500]\n[00:02.00]Wait here\n[00:30.00]Next verse"
+        lines = parse_lrc(lrc)
+        assert lines[0].start_ms == 1500
+        assert lines[0].end_ms == 29500
+        # Word highlights should finish in natural vocal cadence, not crawl over 28s.
+        assert lines[0].words[-1].end_ms - lines[0].start_ms <= 3000
+
 
 class TestCurrentLine:
     def test_binary_search_finds_exact_line_and_boundaries(self):
@@ -145,6 +153,23 @@ class TestPlainLyricsAndBundle:
         assert plain == "Line one\nLine two"
         assert instrumental is False
         assert fetch_lrc("Track", "Artist", 180) is None
+
+    def test_fetch_lyrics_bundle_prefers_synced_entry_over_unsynced_same_duration(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        payload = [
+            {"duration": 180, "syncedLyrics": None, "plainLyrics": "Unsynced only", "instrumental": False},
+            {"duration": 181, "syncedLyrics": "[00:02.00]Synced match", "plainLyrics": "Synced match", "instrumental": False},
+        ]
+
+        def _fake_get(url, *a, **kw):
+            if "/api/get" in url:
+                return _FakeResponse({}, status_code=404)
+            return _FakeResponse(payload)
+
+        monkeypatch.setattr("constellation.services.lyrics_service._SESSION.get", _fake_get)
+        synced, _plain, _inst = fetch_lyrics_bundle("Track", "Artist", 180, album_name="Album")
+        assert synced == "[00:02.00]Synced match"
 
     def test_lyrics_service_fallback_instrumental_and_caching(
         self, monkeypatch: pytest.MonkeyPatch

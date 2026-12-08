@@ -1178,8 +1178,9 @@ class LauncherWindow(QWidget):
             "Checking Spotify authorization (a browser window may open on first sign-in)…",
             tone="info",
         )
-        worker = ConnectionVerifyWorker(creds, self._cache_path)
+        worker = ConnectionVerifyWorker(creds, self._cache_path, parent=self)
         worker.finished_check.connect(self._on_verify_worker_done)
+        worker.finished.connect(self._on_verify_thread_finished)
         worker.finished.connect(worker.deleteLater)
         self._verify_worker = worker
         worker.start()
@@ -1187,8 +1188,11 @@ class LauncherWindow(QWidget):
     def _on_verify_worker_done(self, ok: bool, message: str) -> None:
         creds = self._pending_verify_creds or self._creds
         self._pending_verify_creds = None
-        self._verify_worker = None
         self._on_verify_finished(ok, message, creds)
+
+    def _on_verify_thread_finished(self) -> None:
+        # Clear reference only after Qt's QThread OS thread has fully finished.
+        self._verify_worker = None
 
     def _on_verify_finished(
         self, ok: bool, message: str, creds: SpotifyCredentials

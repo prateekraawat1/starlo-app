@@ -60,6 +60,7 @@ class AppController(QObject):
         self._last_tick_mono: Optional[float] = None
 
         self._poll_worker: Optional[PlaybackSyncWorker] = None
+        self._retiring_workers: List[PlaybackSyncWorker] = []
         self._last_render_key: Optional[Tuple[Optional[int], int, float]] = None
 
         self._launcher = LauncherWindow(
@@ -349,10 +350,16 @@ class AppController(QObject):
         if worker is not None:
             self._poll_worker = None
             worker.stop()
-            if not worker.wait(3000):
-                worker.terminate()
-                worker.wait(500)
-            worker.deleteLater()
+            if worker.wait(3000):
+                worker.deleteLater()
+            else:
+                self._retiring_workers.append(worker)
+                worker.finished.connect(
+                    lambda w=worker: (
+                        self._retiring_workers.remove(w) if w in self._retiring_workers else None,
+                        w.deleteLater(),
+                    )
+                )
 
     def _on_worker_status_changed(self, text: str) -> None:
         if self._playback_state is None:
@@ -402,12 +409,12 @@ class AppController(QObject):
                 self._smooth_progress_ms = raw_est
             else:
                 drift = raw_est - self._smooth_progress_ms
-                if abs(drift) > 900.0:
-                    # User seeked or playback resumed after a jump: snap cleanly.
+                if abs(drift) > 300.0:
+                    # User seeked or network latency shifted >300ms: snap cleanly.
                     self._smooth_progress_ms = raw_est
                 elif abs(drift) > 15.0:
-                    # Gently slew toward Spotify poll to prevent 2s RTT stutter.
-                    self._smooth_progress_ms += drift * 0.25
+                    # Slew toward Spotify poll to keep tight sync without jarring jumps.
+                    self._smooth_progress_ms += drift * 0.55
 
     def _on_lyrics_updated(self, _track_id: str, lines: List[Line]) -> None:
         self._lines = lines

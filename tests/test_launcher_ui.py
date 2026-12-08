@@ -104,6 +104,32 @@ class TestLauncherWindow:
         assert "saved" not in win.conn_summary.text().lower()
         win.close()
 
+    def test_verify_worker_stays_referenced_until_thread_finished(
+        self, qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        monkeypatch.setattr(
+            "constellation.ui.launcher_window.ConnectionVerifyWorker.start",
+            lambda self: None,
+        )
+        creds = SpotifyCredentials("cid_1234", "sec_1234")
+        win._run_verification(creds, launch_after=False)
+        worker = win._verify_worker
+        assert worker is not None
+        assert worker.parent() is win
+
+        # Emitting finished_check must NOT drop self._verify_worker before QThread.finished.
+        win._on_verify_worker_done(False, "Connection error")
+        assert win._verify_worker is worker
+
+        win._on_verify_thread_finished()
+        assert win._verify_worker is None
+        win.close()
+
     def test_customize_new_controls_and_settings_roundtrip(self, qapp, tmp_path: Path):
         initial = AppearanceSettings(
             album_sync_colors=True,

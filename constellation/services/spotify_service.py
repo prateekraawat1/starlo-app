@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 import requests
 import spotipy
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtGui import QImage
 from spotipy.cache_handler import CacheFileHandler
 from spotipy.oauth2 import SpotifyOAuth
@@ -97,6 +97,7 @@ class PlaybackState:
     is_playing: bool
     fetched_at: float
     album_art_url: str = ""
+    album_name: str = ""
 
 
 class SpotifyClient:
@@ -149,7 +150,11 @@ class SpotifyClient:
             return False, sanitize_spotify_error(exc, self._secret)
 
     def get_playback(self) -> Optional[PlaybackState]:
+        t_before = time.monotonic()
         data = self._sp.current_user_playing_track()
+        t_after = time.monotonic()
+        # Midpoint approximates when Spotify sampled `progress_ms`, avoiding full-RTT lag.
+        sampled_at = t_before + 0.5 * max(0.0, t_after - t_before)
         if not isinstance(data, dict):
             return None
         item = data.get("item")
@@ -172,6 +177,7 @@ class SpotifyClient:
         progress_ms = max(0, int(data.get("progress_ms") or 0))
 
         album = item.get("album") or {}
+        album_name = str(album.get("name") or "") if isinstance(album, dict) else ""
         images = album.get("images") or [] if isinstance(album, dict) else []
         valid_images = [
             img
@@ -193,8 +199,9 @@ class SpotifyClient:
             duration_ms=duration_ms,
             progress_ms=progress_ms,
             is_playing=bool(data.get("is_playing", False)),
-            fetched_at=time.monotonic(),
+            fetched_at=sampled_at,
             album_art_url=art_url,
+            album_name=album_name,
         )
 
     @staticmethod
@@ -212,19 +219,28 @@ class ConnectionVerifyWorker(QThread):
 
     finished_check = Signal(bool, str)
 
-    def __init__(self, creds: SpotifyCredentials, cache_path: str):
-        super().__init__()
+    def __init__(
+        self,
+        creds: SpotifyCredentials,
+        cache_path: str,
+        parent: Optional[QObject] = None,
+    ):
+        super().__init__(parent)
         self._creds = creds
         self._cache_path = cache_path
 
     def run(self):
-        client = SpotifyClient(
-            self._creds.client_id,
-            self._creds.client_secret,
-            redirect_uri=self._creds.redirect_uri,
-            cache_path=self._cache_path,
-        )
-        ok, msg = client.verify_connection()
+        try:
+            client = SpotifyClient(
+                self._creds.client_id,
+                self._creds.client_secret,
+                redirect_uri=self._creds.redirect_uri,
+                cache_path=self._cache_path,
+            )
+            ok, msg = client.verify_connection()
+        except Exception as exc:
+            ok = False
+            msg = sanitize_spotify_error(exc, self._creds.client_secret)
         self.finished_check.emit(ok, msg)
 
 
@@ -335,6 +351,7 @@ class PlaybackSyncWorker(QThread):
                             state.track_name,
                             state.artist_name,
                             state.duration_ms // 1000,
+                            album_name=state.album_name,
                         )
                         self._last_status_suffix = self._lyrics_status_suffix(
                             res.is_synced, res.is_instrumental, bool(res.lines)

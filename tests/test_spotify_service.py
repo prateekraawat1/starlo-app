@@ -109,6 +109,23 @@ class TestPlaybackParsing:
         assert state is not None
         assert state.album_art_url == "https://i.scdn.co/image/large640"
 
+    def test_verify_worker_handles_constructor_errors_without_crashing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        from constellation.services.spotify_service import ConnectionVerifyWorker
+
+        def _boom(*_a, **_kw):
+            raise RuntimeError("invalid_client")
+
+        monkeypatch.setattr("constellation.services.spotify_service.SpotifyClient", _boom)
+        worker = ConnectionVerifyWorker(SpotifyCredentials("cid", "sec"), ".spotify_cache")
+        seen = []
+        worker.finished_check.connect(lambda ok, msg: seen.append((ok, msg)))
+        worker.run()
+        assert len(seen) == 1
+        assert seen[0][0] is False
+        assert "credentials" in seen[0][1].lower()
+
     def test_has_cached_token_local_reads_file_without_network(self, tmp_path: Path):
         cache_file = tmp_path / ".spotify_cache"
         assert SpotifyClient.has_cached_token_file(str(cache_file)) is False
