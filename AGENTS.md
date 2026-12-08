@@ -1,21 +1,21 @@
-# Verci — Agent Instructions
+# Verse — Agent Instructions
 
 Instructions for AI coding agents working in this repository.
 
 ## 1. Project Overview
 
-**Verci** (package `constellation`, v1.0.0, App ID `verci.lyrics.desktop`) is a Windows desktop application and translucent click-through overlay that renders synced Spotify playback lyrics as animated star constellations, kinetic stacked typography, or floating album-art lyrics with a corner-roaming Beat Glow perimeter.
+**Verse** (package `constellation`, v1.0.0, App ID `verse.lyrics.desktop`) is a Windows desktop application and translucent click-through overlay that renders synced Spotify playback lyrics as animated star constellations, kinetic stacked typography, or floating album-art lyrics with a corner-roaming Beat Glow perimeter.
 
 - **Runtime & Stack**: Python 3.10+ on Windows, `PySide6>=6.6`, `spotipy>=2.23`, `requests>=2.31` ([`requirements.txt`](requirements.txt)).
 - **Run locally**: `python main.py`
-- **Package executable**: `pyinstaller --onefile --windowed --name "Verci" main.py`
+- **Package executable**: `pyinstaller --onefile --windowed --name "Verse" main.py`
 - **Syntax / import sanity check**: `python -m compileall main.py constellation`
 
 ## 2. Repository Structure & Architecture
 
-- [`main.py`](main.py) — Windows entrypoint; sets `AppUserModelID` and enforces single-instance launch via `QLocalServer` / `QLocalSocket` (`VerciSingleInstanceSocket`).
+- [`main.py`](main.py) — Windows entrypoint; sets `AppUserModelID` and enforces single-instance launch via `QLocalServer` / `QLocalSocket` (`VerseSingleInstanceSocket`).
 - [`constellation/config/models.py`](constellation/config/models.py) — Typed dataclasses `SpotifyCredentials` and `AppearanceSettings` (validates and clamps settings in `AppearanceSettings.from_dict`).
-- [`constellation/config/store.py`](constellation/config/store.py) — `ConfigStore` managing `%APPDATA%\Verci` (`credentials.json`, `settings.json`, `.spotify_cache`) and one-time migration from legacy root files or `%APPDATA%\ConstellationLyrics`.
+- [`constellation/config/store.py`](constellation/config/store.py) — `ConfigStore` managing `%APPDATA%\Verse` (`credentials.json`, `settings.json`, `.spotify_cache`) and one-time migration from legacy root files or `%APPDATA%\ConstellationLyrics` / `%APPDATA%\Verci`.
 - [`constellation/services/spotify_service.py`](constellation/services/spotify_service.py) — `SpotifyClient` (Spotipy OAuth wrapper) plus `ConnectionVerifyWorker` and `PlaybackSyncWorker` (`QThread` workers polling every `2000` ms and fetching album art).
 - [`constellation/services/lyrics_service.py`](constellation/services/lyrics_service.py) — `Word`, `Line`, `fetch_lrc()`, `parse_lrc()`, `current_line()`, and `LyricsService` (in-memory cache of up to 32 tracks via `https://lrclib.net/api/search`).
 - [`constellation/services/controller.py`](constellation/services/controller.py) — `AppController` wiring `ConfigStore`, `LauncherWindow`, `ConstellationOverlay`, `OverlayControlPill`, `QSystemTrayIcon`, and the 16 ms `Qt.PreciseTimer` (~60 fps) render tick.
@@ -36,7 +36,7 @@ Instructions for AI coding agents working in this repository.
 - **Keep I/O off the GUI thread**: All Spotify API requests, OAuth flows, `lrclib.net` calls, and album-art downloads must run inside `QThread` workers (`ConnectionVerifyWorker`, `PlaybackSyncWorker`) and communicate with `AppController` / UI via Qt signals.
 - **Keep the 60 fps tick lean**: `AppController._tick()` (16 ms) and `ConstellationOverlay.paintEvent()` must stay allocation-light with zero network or disk I/O. Cache scaled/blurred artwork pixmaps as in `_ensure_blurred_album_art()`.
 - **Protect credentials & OAuth tokens**:
-  - Persist secrets only via `ConfigStore` under `%APPDATA%\Verci`.
+  - Persist secrets only via `ConfigStore` under `%APPDATA%\Verse`.
   - Never log, print, or expose `client_secret` or cached OAuth tokens in UI messages, errors, or tests; use `SpotifyCredentials.masked_client_id()` in user-facing summaries.
   - Keep Spotify OAuth scopes minimal (`user-read-currently-playing user-read-playback-state`) and retain `DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"`.
 - **Input & settings validation**: Clamp numeric settings in `AppearanceSettings.from_dict()` (`glow_intensity` 20–100, `background_opacity` 35–100) and handle network/JSON errors gracefully so playback polling never crashes the overlay.
@@ -57,7 +57,7 @@ All UI work spans two distinct surfaces that share one cohesive aesthetic: **Fro
 2. **Overlay & Control Pill (`ConstellationOverlay`, `OverlayControlPill`) — *Experience* Surface**:
    - **Click-through guarantee**: `ConstellationOverlay` must preserve `Qt.WA_TransparentForMouseEvents`, `Qt.FramelessWindowHint`, `Qt.WindowStaysOnTopHint`, and `Qt.WA_TranslucentBackground`.
    - **Minimal HUD**: Keep `OverlayControlPill` compact in the top-right corner (`16px` screen inset, `13px` radius, `rgba(18, 22, 34, 218)` fill, `1px` `rgba(255, 255, 255, 36)` border). Do not add persistent HUD clutter over the lyric canvas.
-   - **Signature motif**: The 4-pointed concave sparkle star (`sparkle_star_path()`, `pinch=0.08`) and rounded squircle badge (`radius = width * 0.27`, `paint_app_badge()`) anchor Verci's identity.
+   - **Signature motif**: The 4-pointed concave sparkle star (`sparkle_star_path()`, `pinch=0.08`) and rounded squircle badge (`radius = width * 0.27`, `paint_app_badge()`) anchor Verse's identity.
 
 ### 5.2 Design Tokens & Palette Discipline
 
@@ -85,7 +85,7 @@ All UI work spans two distinct surfaces that share one cohesive aesthetic: **Fro
   2. Implement and register the renderer in `ConstellationOverlay._renderers` (`constellation/ui/overlay_window.py`).
   3. Update `MiniPreviewWidget.paintEvent()` (`constellation/ui/widgets.py`) so the Customize tab preview accurately reflects the mode.
   4. Verify `OverlayControlPill` and `LauncherWindow` live-sync bidirectionally via `AppController.apply_settings()` and `apply_external_settings()`.
-- **Accessibility & polish**: Set `Qt.PointingHandCursor` on interactive controls, provide clear `toolTip` / `accessibleName` attributes on icon or compact pill buttons, ensure `ColorSwatchButton` computes luminance-aware label contrast (`#0b0e17` vs `#f6f8ff`), and keep UX copy concise and action-oriented ("Launch Verci Overlay", "Test Connection", "Reset Sign-In").
+- **Accessibility & polish**: Set `Qt.PointingHandCursor` on interactive controls, provide clear `toolTip` / `accessibleName` attributes on icon or compact pill buttons, ensure `ColorSwatchButton` computes luminance-aware label contrast (`#0b0e17` vs `#f6f8ff`), and keep UX copy concise and action-oriented ("Launch Verse Overlay", "Test Connection", "Reset Sign-In").
 
 ### 5.4 UI Verification Checklist
 

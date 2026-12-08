@@ -1,4 +1,4 @@
-# Verci
+# Verse
 
 A Windows desktop app and translucent click-through overlay that renders the
 currently playing Spotify track's lyrics as animated star constellations,
@@ -34,9 +34,9 @@ Blurred album artwork backdrop with moody vignette and bottom-to-center floating
    python main.py
    ```
 4. **First-time Spotify setup (inside the app UI):**
-   - On launch, Verci greets you with a setup window.
+   - On launch, Verse greets you with a setup window.
    - Create a free app at https://developer.spotify.com/dashboard with Redirect URI `http://127.0.0.1:8888/callback`.
-   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\Verci` so you don't have to re-enter them).
+   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\Verse` so you don't have to re-enter them).
 
 ## Features & Architecture
 
@@ -56,5 +56,5 @@ Open the **Customize** tab (or click **Settings** in the floating top-right pill
 ## Packaging as a Standalone Windows `.exe`
 
 ```powershell
-pyinstaller --onefile --windowed --name "Verci" main.py
+pyinstaller --onefile --windowed --name "Verse" main.py
 ```
