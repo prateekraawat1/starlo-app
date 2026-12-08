@@ -15,7 +15,6 @@ from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import (
     QBrush,
     QColor,
-    QConicalGradient,
     QFont,
     QFontMetricsF,
     QImage,
@@ -27,126 +26,20 @@ from PySide6.QtGui import (
     QPixmap,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
+from constellation.ui.beat_glow import BeatGlowRenderer
+from constellation.ui.control_pill import OverlayControlPill
 from constellation.ui.themes import (
-    ANIMATION_BY_ID,
-    ANIMATION_OPTIONS,
+    contrast_text_color,
     draw_lyric_glyph,
     match_word_glyph,
     sparkle_star_path,
 )
 
-
-def _blend_colors(c0: QColor, c1: QColor, frac: float) -> tuple[int, int, int]:
-    return (
-        int(c0.red() + (c1.red() - c0.red()) * frac),
-        int(c0.green() + (c1.green() - c0.green()) * frac),
-        int(c0.blue() + (c1.blue() - c0.blue()) * frac),
-    )
-
-
-class OverlayControlPill(QWidget):
-    """Floating top-right frosted control pill: switch animation, open Settings, or exit."""
-
-    def __init__(
-        self,
-        on_exit: Callable[[], None],
-        on_settings: Optional[Callable[[], None]] = None,
-        on_animation_selected: Optional[Callable[[str], None]] = None,
-        current_animation_id: str = "constellation",
-    ):
-        super().__init__()
-        self.setWindowFlags(
-            Qt.Tool | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint
-        )
-        self.setAttribute(Qt.WA_TranslucentBackground)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(7, 5, 7, 5)
-        layout.setSpacing(6)
-
-        pill_btn_qss = (
-            'QPushButton { color: #e8efff; background: rgba(255, 255, 255, 24); '
-            'border: 1px solid rgba(255, 255, 255, 34); border-radius: 9px; '
-            'padding: 5px 12px; font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
-            'QPushButton:hover { background: rgba(74, 144, 255, 110); } '
-            'QPushButton::menu-indicator { width: 0px; }'
-        )
-
-        self._mode_btn: Optional[QPushButton] = None
-        if on_animation_selected is not None:
-            mode_btn = QPushButton()
-            mode_btn.setToolTip("Switch Lyric Animation Style")
-            mode_btn.setCursor(Qt.PointingHandCursor)
-            mode_btn.setStyleSheet(pill_btn_qss)
-            menu = QMenu(mode_btn)
-            menu.setStyleSheet(
-                'QMenu { background: rgba(20, 23, 34, 245); color: #eef3ff; '
-                'border: 1px solid rgba(255, 255, 255, 36); border-radius: 10px; padding: 5px; '
-                'font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
-                'QMenu::item { padding: 7px 14px; border-radius: 7px; } '
-                'QMenu::item:selected { background: rgba(58, 134, 255, 150); }'
-            )
-            for opt in ANIMATION_OPTIONS:
-                act = menu.addAction(opt.name)
-                act.triggered.connect(
-                    lambda _checked=False, aid=opt.id: on_animation_selected(aid)
-                )
-            mode_btn.setMenu(menu)
-            layout.addWidget(mode_btn)
-            self._mode_btn = mode_btn
-            self.set_current_animation(current_animation_id)
-
-        if on_settings is not None:
-            settings_btn = QPushButton("Settings")
-            settings_btn.setToolTip("Open Verci Setup & Customize")
-            settings_btn.setCursor(Qt.PointingHandCursor)
-            settings_btn.setStyleSheet(pill_btn_qss)
-            settings_btn.clicked.connect(on_settings)
-            layout.addWidget(settings_btn)
-
-        exit_btn = QPushButton("Exit")
-        exit_btn.setToolTip("Quit Verci")
-        exit_btn.setAccessibleName("Exit Verci")
-        exit_btn.setCursor(Qt.PointingHandCursor)
-        exit_btn.setStyleSheet(
-            'QPushButton { color: #fff; background: rgba(255, 255, 255, 18); '
-            'border: 1px solid rgba(255, 255, 255, 34); border-radius: 9px; '
-            'padding: 5px 12px; font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
-            'QPushButton:hover { background: rgba(215, 72, 72, 220); '
-            'border-color: rgba(255, 130, 130, 140); } '
-            'QPushButton:pressed { background: rgba(155, 45, 45, 245); }'
-        )
-        exit_btn.clicked.connect(on_exit)
-        layout.addWidget(exit_btn)
-
-        self._reposition()
-
-    def set_current_animation(self, animation_id: str) -> None:
-        if self._mode_btn is not None:
-            opt = ANIMATION_BY_ID.get(animation_id)
-            label = opt.name if opt else "Style"
-            self._mode_btn.setText(f"{label} ▾")
-            self._reposition()
-
-    def _reposition(self) -> None:
-        self.adjustSize()
-        screen = QApplication.primaryScreen()
-        if screen:
-            geo = screen.availableGeometry()
-            self.move(geo.right() - self.width() - 16, geo.top() + 16)
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        path = QPainterPath()
-        path.addRoundedRect(self.rect().adjusted(1, 1, -1, -1), 13.0, 13.0)
-        painter.fillPath(path, QColor(18, 22, 34, 218))
-        painter.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
-        painter.drawPath(path)
+__all__ = ["ConstellationOverlay", "OverlayControlPill"]
 
 
 class ConstellationOverlay(QWidget):
@@ -162,24 +55,31 @@ class ConstellationOverlay(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
-        screen = QApplication.primaryScreen()
-        if screen:
-            self.setGeometry(screen.geometry())
+        self._sync_screen_geometry()
 
         self._settings = settings or AppearanceSettings()
+        self._beat_glow = BeatGlowRenderer(self._settings)
         self._line: Optional[Line] = None
         self._prev_line: Optional[Line] = None
         self._prev_line_fade_start_ms: int = 0
         self._progress_ms: int = 0
         self._last_progress_ms: int = 0
         self._points: List[QPointF] = []
-        self._border_seed: int = 731
-        self._lobe_positions: List[float] = [0.08, 0.42, 0.74]
-        self._lobe_hues: List[float] = [0.05, 0.38, 0.72]
 
         self._raw_album_art: Optional[QImage] = None
         self._blurred_art_pixmap: Optional[QPixmap] = None
-        self._blurred_art_size: tuple[int, int] = (0, 0)
+        self._blurred_art_size: Tuple[int, int] = (0, 0)
+
+        # Cached theme colors & fonts rebuilt only when appearance changes.
+        self._c_primary = QColor()
+        self._c_secondary = QColor()
+        self._c_star = QColor()
+        self._c_line = QColor()
+        self._pill_text_color = QColor()
+        self._hero_white = QColor()
+        self._active_font = QFont()
+        self._past_font = QFont()
+        self._sync_cached_theme()
 
         # Strategy registry for lyric animations.
         self._renderers: Dict[str, Callable[[QPainter], None]] = {
@@ -204,8 +104,32 @@ class ConstellationOverlay(QWidget):
             for _ in range(150)
         ]
 
+    def _sync_screen_geometry(self) -> None:
+        screen = QApplication.primaryScreen()
+        if screen:
+            geo = screen.geometry()
+            if self.geometry() != geo:
+                self.setGeometry(geo)
+
+    def _sync_cached_theme(self) -> None:
+        self._c_primary = QColor(self._settings.border_primary_hex)
+        self._c_secondary = QColor(self._settings.border_secondary_hex)
+        self._c_star = QColor(self._settings.star_color_hex)
+        self._c_line = QColor(self._settings.line_color_hex)
+        self._pill_text_color = contrast_text_color(self._c_star)
+        self._hero_white = QColor(
+            min(255, 238 + self._c_star.red() // 15),
+            min(255, 236 + self._c_star.green() // 15),
+            min(255, 240 + self._c_star.blue() // 15),
+        )
+        mult = self._font_scale_multiplier()
+        self._active_font = QFont("Segoe UI", int(round(24 * mult)), QFont.Bold)
+        self._past_font = QFont("Segoe UI", int(round(11 * mult)), QFont.DemiBold)
+
     def set_appearance(self, settings: AppearanceSettings) -> None:
         self._settings = settings
+        self._beat_glow.set_appearance(settings)
+        self._sync_cached_theme()
         self.update()
 
     def set_album_art(self, image: Optional[QImage]) -> None:
@@ -220,37 +144,24 @@ class ConstellationOverlay(QWidget):
             if self._line is not None:
                 self._prev_line = self._line
                 self._prev_line_fade_start_ms = progress_ms
-            if line:
-                self._border_seed = sum(
-                    sum(ord(char) for char in word.text) + word.start_ms
-                    for word in line.words
-                )
+            self._beat_glow.reset_line_seed(line)
             self._points = (
                 self._word_positions(line.words, self.width(), self.height())
                 if line
                 else []
             )
 
-        target_pos, target_hues = self._target_lobes_at(line, progress_ms)
-        dt_ms = progress_ms - self._last_progress_ms
-        if dt_ms <= 0 or dt_ms > 1800:
-            self._lobe_positions = target_pos
-            self._lobe_hues = target_hues
-        else:
-            blend = 1.0 - math.exp(-dt_ms / 240.0)
-            self._lobe_positions = [
-                self._wrap_lerp(self._lobe_positions[k], target_pos[k], blend)
-                for k in range(3)
-            ]
-            self._lobe_hues = [
-                self._wrap_lerp(self._lobe_hues[k], target_hues[k], blend)
-                for k in range(3)
-            ]
-
+        self._beat_glow.update_lobes(
+            line, progress_ms, self._last_progress_ms, self._settings.border_mode
+        )
         self._line = line
         self._progress_ms = progress_ms
         self._last_progress_ms = progress_ms
         self.update()
+
+    def showEvent(self, event) -> None:
+        self._sync_screen_geometry()
+        super().showEvent(event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -261,62 +172,8 @@ class ConstellationOverlay(QWidget):
             )
 
     # ------------------------------------------------------------------
-    # Perimeter Beat Glow & Constellation Layout Helpers
+    # Constellation Layout Helpers
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _wrap_lerp(current: float, target: float, alpha: float) -> float:
-        delta = ((target - current + 0.5) % 1.0) - 0.5
-        return (current + delta * alpha) % 1.0
-
-    @staticmethod
-    def _word_corner_targets(
-        word: Word, word_idx: int, line_seed: int
-    ) -> tuple[List[float], List[float]]:
-        seed = (
-            line_seed * 131
-            + (word_idx + 1) * 977
-            + sum(ord(ch) for ch in word.text) * 37
-            + word.start_ms
-        )
-        rng = random.Random(seed)
-        corners = [0.0, 0.32, 0.50, 0.82]
-        rng.shuffle(corners)
-        positions = [(corners[i] + rng.uniform(-0.08, 0.08)) % 1.0 for i in range(3)]
-        hues = [(rng.random() + i * 0.28) % 1.0 for i in range(3)]
-        return positions, hues
-
-    def _target_lobes_at(
-        self, line: Optional[Line], progress_ms: int
-    ) -> tuple[List[float], List[float]]:
-        t = progress_ms / 1000.0
-        if self._settings.border_mode == "perimeter_sweep" or not line or not line.words:
-            return (
-                [(0.06 + t * 0.08) % 1.0, (0.40 + t * 0.08) % 1.0, (0.74 + t * 0.08) % 1.0],
-                [(t * 0.05) % 1.0, (0.35 + t * 0.05) % 1.0, (0.68 + t * 0.05) % 1.0],
-            )
-
-        words = line.words
-        active_idx = 0
-        for i, w in enumerate(words):
-            if progress_ms >= w.start_ms:
-                active_idx = i
-            else:
-                break
-
-        pos_a, hue_a = self._word_corner_targets(words[active_idx], active_idx, self._border_seed)
-        if active_idx + 1 < len(words):
-            pos_b, hue_b = self._word_corner_targets(
-                words[active_idx + 1], active_idx + 1, self._border_seed
-            )
-            span = max(words[active_idx + 1].start_ms - words[active_idx].start_ms, 1)
-            raw_t = max(0.0, min(1.0, (progress_ms - words[active_idx].start_ms) / span))
-            ease = raw_t * raw_t * raw_t * (raw_t * (raw_t * 6.0 - 15.0) + 10.0)
-            return (
-                [self._wrap_lerp(pos_a[k], pos_b[k], ease) for k in range(3)],
-                [self._wrap_lerp(hue_a[k], hue_b[k], ease) for k in range(3)],
-            )
-        return pos_a, hue_a
 
     @staticmethod
     def _point_to_segment_dist(p: QPointF, a: QPointF, b: QPointF) -> float:
@@ -334,7 +191,7 @@ class ConstellationOverlay(QWidget):
         if n == 0:
             return []
 
-        cx, cy = rect_width * 0.5, rect_height * 0.47
+        cx, cy = rect_width * 0.5, rect_height * 0.48
         if n == 1:
             return [QPointF(cx, cy)]
 
@@ -410,139 +267,17 @@ class ConstellationOverlay(QWidget):
         ys = [p.y() for p in points]
         offset_x = cx - (min(xs) + max(xs)) * 0.5
         offset_y = cy - (min(ys) + max(ys)) * 0.5
-        return [QPointF(p.x() + offset_x, p.y() + offset_y) for p in points]
 
-    def _hue_rgb(self, hue_pos: float) -> tuple[int, int, int]:
-        c_primary = QColor(self._settings.border_primary_hex)
-        c_secondary = QColor(self._settings.border_secondary_hex)
-        c_mid = QColor(
-            (c_primary.red() + c_secondary.red()) // 2,
-            (c_primary.green() + c_secondary.green()) // 2,
-            (c_primary.blue() + c_secondary.blue()) // 2,
-        )
-        c_bright = c_primary.lighter(118)
-        palette = (c_primary, c_mid, c_secondary, c_bright)
-        scaled = (hue_pos % 1.0) * len(palette)
-        idx = int(scaled) % len(palette)
-        nxt = (idx + 1) % len(palette)
-        return _blend_colors(palette[idx], palette[nxt], scaled - int(scaled))
-
-    def _compute_beat_pulse(self) -> float:
-        t_sec = self._progress_ms / 1000.0
-        steady = (math.sin(t_sec * math.tau / 0.54) + 1.0) * 0.5
-        onset_boost = 0.0
-        if self._line:
-            for word in self._line.words:
-                if word.start_ms <= self._progress_ms:
-                    elapsed = self._progress_ms - word.start_ms
-                    if elapsed < 360:
-                        onset_boost = max(onset_boost, math.exp(-elapsed / 140.0))
-        return min(1.0, 0.42 * steady + 0.68 * onset_boost)
-
-    @staticmethod
-    def _rect_perimeter_point(s: float, w: int, h: int) -> QPointF:
-        perim = 2.0 * (w + h)
-        d = (s % 1.0) * perim
-        if d < w:
-            return QPointF(d, 0.0)
-        d -= w
-        if d < h:
-            return QPointF(float(w), d)
-        d -= h
-        if d < w:
-            return QPointF(w - d, float(h))
-        d -= w
-        return QPointF(0.0, h - d)
-
-    def _perimeter_pose(self, s: float, w: int, h: int) -> tuple[QPointF, float]:
-        pt = self._rect_perimeter_point(s, w, h)
-        eps = 0.032
-        p_prev = self._rect_perimeter_point(s - eps, w, h)
-        p_next = self._rect_perimeter_point(s + eps, w, h)
-        tangent_deg = math.degrees(math.atan2(p_next.y() - p_prev.y(), p_next.x() - p_prev.x()))
-        return pt, tangent_deg
-
-    def _draw_beat_glow(self, painter: QPainter, w: int, h: int) -> None:
-        if self._progress_ms <= 0 or w <= 0 or h <= 0:
-            return
-        if self._settings.border_mode == "off":
-            return
-
-        t_sec = self._progress_ms / 1000.0
-        beat = self._compute_beat_pulse()
-        intensity_mult = self._settings.glow_intensity / 100.0
-        cx, cy = w * 0.5, h * 0.5
-
-        lobe_specs = (
-            (self._lobe_positions[0], self._lobe_hues[0], 0.40, 0.085, 195),
-            (self._lobe_positions[1], self._lobe_hues[1], 0.34, 0.072, 165),
-            (self._lobe_positions[2], self._lobe_hues[2], 0.29, 0.062, 140),
-        )
-
-        painter.save()
-        painter.setPen(Qt.NoPen)
-
-        lobe_angles_colors: List[tuple[float, tuple[int, int, int], float]] = []
-        long_base = max(w, h)
-        short_base = min(w, h)
-
-        for idx, (s_pos, hue_pos, rx_ratio, ry_ratio, alpha_peak) in enumerate(lobe_specs):
-            sway_s = (s_pos + 0.015 * math.sin(t_sec * 1.1 + idx * 2.1)) % 1.0
-            pt, tangent_deg = self._perimeter_pose(sway_s, w, h)
-            r, g, b = self._hue_rgb(hue_pos + t_sec * 0.04)
-
-            rx = long_base * (rx_ratio + 0.05 * beat)
-            ry = short_base * (ry_ratio + 0.042 * beat)
-            peak_a = int(min(255, alpha_peak * (0.72 + 0.34 * beat) * intensity_mult))
-
-            grad = QRadialGradient(QPointF(0.0, 0.0), 1.0)
-            grad.setColorAt(0.0, QColor(min(255, r + 40), min(255, g + 45), min(255, b + 45), peak_a))
-            grad.setColorAt(0.22, QColor(r, g, b, int(peak_a * 0.72)))
-            grad.setColorAt(0.48, QColor(r, g, b, int(peak_a * 0.34)))
-            grad.setColorAt(0.74, QColor(r, g, b, int(peak_a * 0.10)))
-            grad.setColorAt(1.0, QColor(r, g, b, 0))
-
-            painter.save()
-            painter.translate(pt)
-            painter.rotate(tangent_deg)
-            painter.scale(rx, ry)
-            painter.setBrush(grad)
-            painter.drawEllipse(QPointF(0.0, 0.0), 1.0, 1.0)
-            painter.restore()
-
-            lobe_theta = math.atan2(pt.y() - cy, pt.x() - cx)
-            lobe_angles_colors.append((lobe_theta, (r, g, b), 0.75 + 0.35 * beat))
-
-        rim_grad = QConicalGradient(QPointF(cx, cy), 0.0)
-        stop_count = 64
-        for i in range(stop_count + 1):
-            qt_pos = i / stop_count
-            theta = -qt_pos * math.tau
-            total_w = 0.0
-            acc_r = acc_g = acc_b = 0.0
-            for l_theta, (lr, lg, lb), l_strength in lobe_angles_colors:
-                weight = math.pow((math.cos(theta - l_theta) + 1.0) * 0.5, 4.5) * l_strength
-                total_w += weight
-                acc_r += lr * weight
-                acc_g += lg * weight
-                acc_b += lb * weight
-
-            if total_w > 1e-4:
-                rr = int(min(255, acc_r / total_w + 55 * min(1.0, total_w)))
-                gg = int(min(255, acc_g / total_w + 55 * min(1.0, total_w)))
-                bb = int(min(255, acc_b / total_w + 35 * min(1.0, total_w)))
-                aa = int(min(250, 235 * min(1.0, total_w * 0.95) * intensity_mult))
-            else:
-                rr, gg, bb, aa = 20, 90, 255, 0
-            rim_grad.setColorAt(qt_pos, QColor(rr, gg, bb, aa))
-
-        rim_path = QPainterPath()
-        rim_path.addRect(0.75, 0.75, max(1.0, w - 1.5), max(1.0, h - 1.5))
-        rim_pen = QPen(QBrush(rim_grad), 2.2 + 1.0 * beat)
-        painter.setPen(rim_pen)
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(rim_path)
-        painter.restore()
+        safe_x_margin = min(140.0, rect_width * 0.14)
+        safe_top = max(76.0, rect_height * 0.10)  # Keep clear of top-right OverlayControlPill
+        safe_bottom = min(rect_height - 90.0, rect_height * 0.88)
+        return [
+            QPointF(
+                max(safe_x_margin, min(rect_width - safe_x_margin, p.x() + offset_x)),
+                max(safe_top, min(safe_bottom, p.y() + offset_y)),
+            )
+            for p in points
+        ]
 
     def _speed_params(self, span: int) -> int:
         mode = self._settings.starlight_speed
@@ -569,7 +304,7 @@ class ConstellationOverlay(QWidget):
         bg_alpha = int(255 * (self._settings.background_opacity / 100.0))
         painter.fillRect(self.rect(), QColor(3, 5, 11, bg_alpha))
 
-        c_primary = QColor(self._settings.border_primary_hex)
+        c_primary = self._c_primary
         nebula = QRadialGradient(QPointF(w * 0.5, h * 0.48), max(w, h) * 0.42)
         nebula.setColorAt(0.0, QColor(c_primary.red(), c_primary.green(), c_primary.blue(), int(32 * bg_alpha / 255)))
         nebula.setColorAt(1.0, QColor(4, 10, 28, 0))
@@ -582,14 +317,14 @@ class ConstellationOverlay(QWidget):
             painter.setPen(Qt.NoPen)
             painter.drawEllipse(QPointF(x_ratio * w, y_ratio * h), radius, radius)
 
-        self._draw_beat_glow(painter, w, h)
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._settings)
 
         if not self._line or not self._line.words:
             return
 
         points = self._points
-        c_star = QColor(self._settings.star_color_hex)
-        c_line = QColor(self._settings.line_color_hex)
+        c_star = self._c_star
+        c_line = self._c_line
 
         traveling_index = None
         traveling_end = None
@@ -657,12 +392,7 @@ class ConstellationOverlay(QWidget):
             painter.drawEllipse(destination_point, 14.0, 14.0)
 
         mult = self._font_scale_multiplier()
-        active_pt = int(round(24 * mult))
-        past_pt = int(round(11 * mult))
         base_reticle = 22.0 * mult
-
-        active_font = QFont("Segoe UI", active_pt, QFont.Bold)
-        past_font = QFont("Segoe UI", past_pt, QFont.DemiBold)
 
         for word, point in zip(self._line.words, points):
             reached = self._progress_ms >= word.start_ms
@@ -696,7 +426,7 @@ class ConstellationOverlay(QWidget):
                 painter.setBrush(QColor(242, 248, 255, 255))
                 painter.drawPath(sparkle_star_path(point, star_r * 0.56, pinch=0.09))
 
-                painter.setFont(active_font)
+                painter.setFont(self._active_font)
                 fm = painter.fontMetrics()
                 text_w = fm.horizontalAdvance(word.text)
                 text_origin = QPointF(
@@ -704,7 +434,7 @@ class ConstellationOverlay(QWidget):
                     point.y() + reticle_r + 6.0 + fm.ascent(),
                 )
                 text_path = QPainterPath()
-                text_path.addText(text_origin, active_font, word.text)
+                text_path.addText(text_origin, self._active_font, word.text)
                 stroker = QPainterPathStroker()
                 stroker.setWidth(5.5)
                 painter.fillPath(
@@ -721,7 +451,7 @@ class ConstellationOverlay(QWidget):
                 painter.setBrush(QColor(238, 246, 255, 235))
                 painter.drawPath(sparkle_star_path(point, 3.6, pinch=0.10))
 
-                painter.setFont(past_font)
+                painter.setFont(self._past_font)
                 painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 205))
                 label_rect = QRectF(point.x() - 150.0, point.y() + 8.0, 300.0, 26.0)
                 painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, word.text)
@@ -744,7 +474,6 @@ class ConstellationOverlay(QWidget):
             remaining_words = n - idx
             remaining_rows = max(1, target_rows - len(rows))
             take = max(1, math.ceil(remaining_words / remaining_rows))
-            # Keep especially long hero words solo if possible.
             if take > 1 and len(words[idx].text) >= 7:
                 take = 1
             rows.append(words[idx : idx + take])
@@ -766,15 +495,10 @@ class ConstellationOverlay(QWidget):
 
         rows = self._group_words_into_rows(line.words)
         num_rows = len(rows)
-        accent = QColor(self._settings.star_color_hex)
-        line_tint = QColor(self._settings.line_color_hex)
-        hero_white = QColor(
-            min(255, 238 + accent.red() // 15),
-            min(255, 236 + accent.green() // 15),
-            min(255, 240 + accent.blue() // 15),
-        )
+        accent = self._c_star
+        line_tint = self._c_line
+        hero_white = self._hero_white
 
-        # Pick which row gets hero scale (center row) vs pill highlight (active or punchline row).
         hero_row_idx = num_rows // 2 if num_rows >= 3 else 0
         active_row_idx = 0
         for r_idx, row in enumerate(rows):
@@ -784,7 +508,9 @@ class ConstellationOverlay(QWidget):
         font_mult = self._font_scale_multiplier() * global_scale
         base_unit = min(self.width(), self.height()) * 0.072 * font_mult
 
-        row_specs: List[Tuple[List[Word], str, float, float, int, Optional[str]]] = []
+        row_specs: List[
+            Tuple[str, float, float, int, Optional[str], QFont, QFontMetricsF, float, bool, bool, bool]
+        ] = []
         total_height = 0.0
 
         for r_idx, row in enumerate(rows):
@@ -806,11 +532,8 @@ class ConstellationOverlay(QWidget):
             else:
                 pt_size = max(16, int(round(base_unit * 0.96)))
 
-            # Deterministic subtle tilt matching kinetic typography (-3deg .. +2.5deg).
             word_seed = sum(ord(c) for c in row_text) + r_idx * 17
-            tilt = ((word_seed % 11) - 5.5) * 0.45
-            if is_pill:
-                tilt = -2.4
+            tilt = -2.4 if is_pill else ((word_seed % 11) - 5.5) * 0.45
 
             glyph: Optional[str] = None
             for w in row:
@@ -821,14 +544,15 @@ class ConstellationOverlay(QWidget):
 
             elapsed_ms = max(0, self._progress_ms - row_start)
             pop_t = min(1.0, elapsed_ms / 180.0) if progressive else 1.0
-            # Subtle overshoot curve on word arrival.
-            pop_scale = 0.86 + 0.14 * (1.0 - (1.0 - pop_t) ** 3) if pop_t < 1.0 else 1.0
+            local_scale = 0.86 + 0.14 * (1.0 - (1.0 - pop_t) ** 3) if pop_t < 1.0 else 1.0
 
             font = QFont("Segoe UI", pt_size, QFont.Black if is_hero else QFont.Bold)
             fm = QFontMetricsF(font)
             row_h = fm.height() * (1.04 if is_pill else 0.94)
             total_height += row_h
-            row_specs.append((row, row_text, tilt, pop_scale * pop_t, pt_size, glyph))
+            row_specs.append(
+                (row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill)
+            )
 
         if not row_specs:
             return
@@ -837,18 +561,8 @@ class ConstellationOverlay(QWidget):
         painter.save()
         painter.setOpacity(max(0.0, min(1.0, global_alpha)))
 
-        for idx_in_vis, (row, row_text, tilt, anim_factor, pt_size, glyph) in enumerate(row_specs):
-            r_idx = rows.index(row)
-            is_hero = r_idx == hero_row_idx
-            is_active = r_idx == active_row_idx
-            is_pill = (r_idx == num_rows - 1 and num_rows >= 2 and is_active) or (
-                is_active and not is_hero and num_rows >= 2
-            )
-
-            font = QFont("Segoe UI", pt_size, QFont.Black if is_hero else QFont.Bold)
-            fm = QFontMetricsF(font)
+        for row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill in row_specs:
             text_w = fm.horizontalAdvance(row_text)
-            row_h = fm.height() * (1.04 if is_pill else 0.94)
             icon_size = pt_size * 0.88 if glyph else 0.0
             icon_gap = pt_size * 0.28 if glyph else 0.0
             total_row_w = text_w + (icon_gap + icon_size if glyph else 0.0)
@@ -859,7 +573,6 @@ class ConstellationOverlay(QWidget):
             painter.save()
             painter.translate(row_center)
             painter.rotate(tilt)
-            local_scale = 0.88 + 0.12 * anim_factor
             painter.scale(local_scale, local_scale)
 
             text_left = -total_row_w * 0.5
@@ -879,7 +592,7 @@ class ConstellationOverlay(QWidget):
                 painter.fillPath(pill_path, accent)
 
                 painter.setFont(font)
-                painter.setPen(QColor(255, 255, 255, 252))
+                painter.setPen(self._pill_text_color)
                 painter.drawText(QPointF(text_left, text_baseline), row_text)
             else:
                 text_path = QPainterPath()
@@ -916,13 +629,13 @@ class ConstellationOverlay(QWidget):
         bg_alpha = int(255 * (self._settings.background_opacity / 100.0))
         painter.fillRect(self.rect(), QColor(14, 14, 18, bg_alpha))
 
-        c_primary = QColor(self._settings.border_primary_hex)
+        c_primary = self._c_primary
         ambient = QRadialGradient(QPointF(w * 0.5, h * 0.5), max(w, h) * 0.52)
         ambient.setColorAt(0.0, QColor(c_primary.red(), c_primary.green(), c_primary.blue(), int(22 * bg_alpha / 255)))
         ambient.setColorAt(1.0, QColor(10, 10, 14, 0))
         painter.fillRect(self.rect(), ambient)
 
-        self._draw_beat_glow(painter, w, h)
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._settings)
 
         if self._line and self._line.words:
             self._draw_kinetic_line(
@@ -944,7 +657,6 @@ class ConstellationOverlay(QWidget):
         if self._blurred_art_pixmap is not None and self._blurred_art_size == (w, h):
             return self._blurred_art_pixmap
 
-        # Cover-crop to screen aspect, then two-stage smooth blur for zero pixelation.
         scaled = self._raw_album_art.scaled(
             w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
         )
@@ -980,8 +692,8 @@ class ConstellationOverlay(QWidget):
             painter.drawPixmap(QRectF(-w * 0.5, -h * 0.5, float(w), float(h)), art_pix, QRectF(art_pix.rect()))
             painter.restore()
         else:
-            c1 = QColor(self._settings.border_primary_hex)
-            c2 = QColor(self._settings.border_secondary_hex)
+            c1 = self._c_primary
+            c2 = self._c_secondary
             fallback = QRadialGradient(QPointF(w * 0.42, h * 0.45), max(w, h) * 0.65)
             fallback.setColorAt(0.0, QColor(c1.red(), c1.green(), c1.blue(), int(125 * bg_opacity)))
             fallback.setColorAt(0.55, QColor(c2.red(), c2.green(), c2.blue(), int(70 * bg_opacity)))
@@ -995,9 +707,8 @@ class ConstellationOverlay(QWidget):
         vignette.setColorAt(1.0, QColor(4, 5, 10, int(175 * bg_opacity)))
         painter.fillRect(self.rect(), vignette)
 
-        self._draw_beat_glow(painter, w, h)
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._settings)
 
-        # Render collapsing outgoing sentence if still within 320ms handoff window.
         if self._prev_line is not None and self._prev_line is not self._line:
             handoff_ms = self._progress_ms - self._prev_line_fade_start_ms
             if 0 <= handoff_ms < 320:
@@ -1021,7 +732,6 @@ class ConstellationOverlay(QWidget):
         span = max(self._line.end_ms - self._line.start_ms, 400)
         frac = max(0.0, min(1.0, (self._progress_ms - self._line.start_ms) / span))
 
-        # Float bottom -> middle growing larger, then gently collapse as next line nears.
         if frac < 0.78:
             rise_t = min(1.0, frac / 0.56)
             rise_ease = 1.0 - (1.0 - rise_t) ** 3

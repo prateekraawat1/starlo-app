@@ -1,5 +1,5 @@
 """
-Theme presets, extensible animation registry, and app icon generator.
+Theme presets, extensible animation registry, contrast helpers, and app icon generator.
 """
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
-    QPolygonF,
     QRadialGradient,
 )
+
+DARK_TEXT_HEX = "#0b0e17"
+LIGHT_TEXT_HEX = "#f6f8ff"
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,35 @@ FONT_SCALES: Tuple[Tuple[str, str], ...] = (
 )
 
 
+def _linearize_channel(channel_8bit: int) -> float:
+    c = channel_8bit / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def relative_luminance(color: QColor) -> float:
+    """Compute WCAG 2.x relative luminance in [0.0, 1.0]."""
+    return (
+        0.2126 * _linearize_channel(color.red())
+        + 0.7152 * _linearize_channel(color.green())
+        + 0.0722 * _linearize_channel(color.blue())
+    )
+
+
+def contrast_text_hex(bg_hex: str) -> str:
+    """Pick dark or light foreground hex maximizing WCAG contrast against `bg_hex`."""
+    bg_lum = relative_luminance(QColor(bg_hex))
+    dark_lum = relative_luminance(QColor(DARK_TEXT_HEX))
+    light_lum = relative_luminance(QColor(LIGHT_TEXT_HEX))
+    dark_ratio = (max(bg_lum, dark_lum) + 0.05) / (min(bg_lum, dark_lum) + 0.05)
+    light_ratio = (max(bg_lum, light_lum) + 0.05) / (min(bg_lum, light_lum) + 0.05)
+    return DARK_TEXT_HEX if dark_ratio >= light_ratio else LIGHT_TEXT_HEX
+
+
+def contrast_text_color(bg_color: QColor) -> QColor:
+    """Return high-contrast QColor (#0b0e17 or #f6f8ff) for text on `bg_color`."""
+    return QColor(contrast_text_hex(bg_color.name()))
+
+
 def sparkle_star_path(center: QPointF, outer_r: float, pinch: float = 0.08) -> QPainterPath:
     """Build a 4-pointed concave sparkle star centered at `center`."""
     cx, cy = center.x(), center.y()
@@ -149,9 +180,6 @@ def paint_app_badge(painter: QPainter, width: int, height: int) -> None:
     """Paint Verci's Apple-style squircle badge onto `painter`."""
     painter.setRenderHint(QPainter.Antialiasing)
     pad = max(1.0, width * 0.03)
-    rect_f = painter.viewport()
-    from PySide6.QtCore import QRectF
-
     r = QRectF(pad, pad, width - 2 * pad, height - 2 * pad)
     radius = width * 0.27
     squircle = QPainterPath()
@@ -240,7 +268,12 @@ def draw_lyric_glyph(
         painter.setPen(Qt.NoPen)
         painter.setBrush(accent)
         painter.drawEllipse(QPointF(0, 0), r * 0.92, r * 0.78)
-        hand_pen = QPen(QColor(18, 18, 22), max(2.0, size * 0.12), Qt.SolidLine, Qt.RoundCap)
+        hand_pen = QPen(
+            contrast_text_color(accent),
+            max(2.0, size * 0.12),
+            Qt.SolidLine,
+            Qt.RoundCap,
+        )
         painter.setPen(hand_pen)
         painter.drawLine(QPointF(0, 0), QPointF(0, -r * 0.42))
         painter.drawLine(QPointF(0, 0), QPointF(-r * 0.34, r * 0.18))

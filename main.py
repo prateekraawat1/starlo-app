@@ -51,6 +51,7 @@ def main() -> None:
 
     QLocalServer.removeServer(_INSTANCE_SERVER_NAME)
     server = QLocalServer()
+    server.setSocketOptions(QLocalServer.UserAccessOption)
     server.listen(_INSTANCE_SERVER_NAME)
 
     controller = AppController(app)

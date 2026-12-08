@@ -1029,6 +1029,14 @@ class LauncherWindow(QWidget):
             self._set_status_pill("Connection Issue", connected=False)
             self._show_feedback(message, tone="error")
 
+    def shutdown_workers(self) -> None:
+        worker = self._verify_worker
+        if worker is not None and worker.isRunning():
+            worker.quit()
+            if not worker.wait(1500):
+                worker.terminate()
+                worker.wait(500)
+
     def _on_close_dot_clicked(self) -> None:
         if self._overlay_running:
             self.hide_to_overlay_requested.emit()
