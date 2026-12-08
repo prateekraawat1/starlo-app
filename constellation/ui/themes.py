@@ -110,6 +110,16 @@ ANIMATION_OPTIONS: Tuple[AnimationOption, ...] = (
         name="Album Art Float",
         description="Blurred album art backdrop with lyrics floating bottom-to-center.",
     ),
+    AnimationOption(
+        id="karaoke_flow",
+        name="Karaoke Flow",
+        description="Apple-style multi-line scrolling lyrics with word-by-word glow.",
+    ),
+    AnimationOption(
+        id="minimal_subtitles",
+        name="Minimal Subtitles",
+        description="Compact bottom capsule bar that keeps your center screen clear.",
+    ),
 )
 
 ANIMATION_BY_ID: Dict[str, AnimationOption] = {opt.id: opt for opt in ANIMATION_OPTIONS}
@@ -130,6 +140,13 @@ FONT_SCALES: Tuple[Tuple[str, str], ...] = (
     ("compact", "Compact"),
     ("standard", "Standard"),
     ("large", "Large"),
+)
+
+AUTO_FADE_OPTIONS: Tuple[Tuple[int, str], ...] = (
+    (0, "Off"),
+    (15, "After 15s"),
+    (30, "After 30s"),
+    (60, "After 60s"),
 )
 
 
@@ -177,7 +194,7 @@ def sparkle_star_path(center: QPointF, outer_r: float, pinch: float = 0.08) -> Q
 
 
 def paint_app_badge(painter: QPainter, width: int, height: int) -> None:
-    """Paint Verse's Apple-style squircle badge onto `painter`."""
+    """Paint Verci's Apple-style squircle badge onto `painter`."""
     painter.setRenderHint(QPainter.Antialiasing)
     pad = max(1.0, width * 0.03)
     r = QRectF(pad, pad, width - 2 * pad, height - 2 * pad)
@@ -224,6 +241,11 @@ _GLYPH_KEYWORDS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("love", "heart", "hearts", "miss", "feel", "kiss", "soul"), "heart"),
     (("song", "sing", "music", "beat", "dance", "melody", "rhythm"), "note"),
     (("star", "stars", "sky", "night", "moon", "light", "shine", "glow", "sun"), "sparkle"),
+    (("fire", "burn", "burning", "flame", "flames", "hot", "heat", "blaze"), "flame"),
+    (("rain", "raining", "cry", "tears", "tear", "storm", "ocean", "water"), "rain"),
+    (("dream", "dreams", "dreaming", "cloud", "clouds", "heaven", "sleep"), "dream"),
+    (("fly", "flying", "wing", "wings", "angel", "free", "bird", "soar"), "wing"),
+    (("king", "queen", "crown", "gold", "golden", "royal", "throne"), "crown"),
 )
 
 
@@ -246,7 +268,7 @@ def draw_lyric_glyph(
     accent: QColor,
     tilt_deg: float = 0.0,
 ) -> None:
-    """Draw crisp vector icons (hourglass, clock pill, heart, note, sparkle) inline with lyrics."""
+    """Draw crisp vector icons inline with kinetic lyrics."""
     painter.save()
     painter.translate(center)
     if tilt_deg:
@@ -292,6 +314,51 @@ def draw_lyric_glyph(
         painter.drawEllipse(QPointF(-r * 0.25, r * 0.48), r * 0.34, r * 0.25)
         painter.drawLine(QPointF(r * 0.05, r * 0.46), QPointF(r * 0.05, -r * 0.75))
         painter.drawLine(QPointF(r * 0.05, -r * 0.75), QPointF(r * 0.56, -r * 0.48))
+    elif kind == "flame":
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(accent)
+        fp = QPainterPath()
+        fp.moveTo(0, -r * 0.92)
+        fp.cubicTo(r * 0.75, -r * 0.20, r * 0.78, r * 0.78, 0, r * 0.85)
+        fp.cubicTo(-r * 0.78, r * 0.78, -r * 0.75, -r * 0.20, 0, -r * 0.92)
+        painter.drawPath(fp)
+    elif kind == "rain":
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(accent)
+        dp = QPainterPath()
+        dp.moveTo(0, -r * 0.88)
+        dp.cubicTo(r * 0.65, r * 0.05, r * 0.58, r * 0.82, 0, r * 0.82)
+        dp.cubicTo(-r * 0.58, r * 0.82, -r * 0.65, r * 0.05, 0, -r * 0.88)
+        painter.drawPath(dp)
+    elif kind == "dream":
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(accent)
+        painter.drawEllipse(QPointF(-r * 0.36, r * 0.15), r * 0.42, r * 0.36)
+        painter.drawEllipse(QPointF(r * 0.08, -r * 0.08), r * 0.48, r * 0.44)
+        painter.drawEllipse(QPointF(r * 0.45, r * 0.18), r * 0.34, r * 0.30)
+        painter.drawRoundedRect(QRectF(-r * 0.65, r * 0.12, r * 1.32, r * 0.42), r * 0.2, r * 0.2)
+    elif kind == "wing":
+        pen = QPen(accent, max(2.0, size * 0.12), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        wp = QPainterPath()
+        wp.moveTo(-r * 0.85, r * 0.25)
+        wp.quadTo(-r * 0.35, -r * 0.75, 0, -r * 0.10)
+        wp.quadTo(r * 0.35, -r * 0.75, r * 0.85, r * 0.25)
+        painter.drawPath(wp)
+    elif kind == "crown":
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(accent)
+        cp = QPainterPath()
+        cp.moveTo(-r * 0.78, r * 0.55)
+        cp.lineTo(-r * 0.85, -r * 0.42)
+        cp.lineTo(-r * 0.32, r * 0.05)
+        cp.lineTo(0, -r * 0.65)
+        cp.lineTo(r * 0.32, r * 0.05)
+        cp.lineTo(r * 0.85, -r * 0.42)
+        cp.lineTo(r * 0.78, r * 0.55)
+        cp.closeSubpath()
+        painter.drawPath(cp)
     else:
         painter.setPen(Qt.NoPen)
         painter.setBrush(accent)

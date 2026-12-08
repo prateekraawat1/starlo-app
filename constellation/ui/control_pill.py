@@ -1,9 +1,9 @@
 """Floating top-right frosted control pill for live overlay controls."""
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
 
@@ -26,6 +26,22 @@ class OverlayControlPill(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAccessibleName("Verse Overlay Controls")
+        self.setWindowOpacity(1.0)
+
+        self._target_screen_index: int = 0
+        self._collapsed: bool = False
+        self._hovered: bool = False
+        self._menu_open: bool = False
+        self._collapsible_buttons: List[QPushButton] = []
+
+        self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade_anim.setDuration(240)
+        self._fade_anim.setEasingCurve(QEasingCurve.InOutCubic)
+
+        self._leave_timer = QTimer(self)
+        self._leave_timer.setSingleShot(True)
+        self._leave_timer.setInterval(1600)
+        self._leave_timer.timeout.connect(self._on_idle_timeout)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(7, 5, 7, 5)
@@ -60,9 +76,12 @@ class OverlayControlPill(QWidget):
                 act.triggered.connect(
                     lambda _checked=False, aid=opt.id: on_animation_selected(aid)
                 )
+            menu.aboutToShow.connect(self._on_menu_about_to_show)
+            menu.aboutToHide.connect(self._on_menu_about_to_hide)
             mode_btn.setMenu(menu)
             layout.addWidget(mode_btn)
             self._mode_btn = mode_btn
+            self._collapsible_buttons.append(mode_btn)
             self.set_current_animation(current_animation_id)
 
         if on_settings is not None:
@@ -73,6 +92,7 @@ class OverlayControlPill(QWidget):
             settings_btn.setStyleSheet(pill_btn_qss)
             settings_btn.clicked.connect(on_settings)
             layout.addWidget(settings_btn)
+            self._collapsible_buttons.append(settings_btn)
 
         exit_btn = QPushButton("Exit")
         exit_btn.setToolTip("Quit Verse")
@@ -89,8 +109,80 @@ class OverlayControlPill(QWidget):
         )
         exit_btn.clicked.connect(on_exit)
         layout.addWidget(exit_btn)
+        self._collapsible_buttons.append(exit_btn)
+
+        toggle_btn = QPushButton("«")
+        toggle_btn.setToolTip("Collapse overlay controls")
+        toggle_btn.setAccessibleName("Collapse overlay controls")
+        toggle_btn.setCursor(Qt.PointingHandCursor)
+        toggle_btn.setStyleSheet(
+            'QPushButton { color: #e8efff; background: rgba(255, 255, 255, 20); '
+            'border: 1px solid rgba(255, 255, 255, 34); border-radius: 9px; '
+            'padding: 5px 9px; min-width: 14px; font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
+            'QPushButton:hover { background: rgba(74, 144, 255, 110); } '
+            'QPushButton:focus { border: 1.5px solid #8fc1ff; }'
+        )
+        toggle_btn.clicked.connect(self.toggle_collapsed)
+        layout.addWidget(toggle_btn)
+        self._toggle_btn = toggle_btn
 
         self._reposition()
+
+    def is_collapsed(self) -> bool:
+        return self._collapsed
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        self._collapsed = bool(collapsed)
+        for btn in self._collapsible_buttons:
+            btn.setVisible(not self._collapsed)
+        if self._collapsed:
+            self._toggle_btn.setText("✦")
+            self._toggle_btn.setToolTip("Expand overlay controls")
+            self._toggle_btn.setAccessibleName("Expand overlay controls")
+        else:
+            self._toggle_btn.setText("«")
+            self._toggle_btn.setToolTip("Collapse overlay controls")
+            self._toggle_btn.setAccessibleName("Collapse overlay controls")
+        self._reposition()
+
+    def toggle_collapsed(self) -> None:
+        self.set_collapsed(not self._collapsed)
+
+    def set_target_screen(self, screen_index: int) -> None:
+        self._target_screen_index = max(0, int(screen_index))
+        self._reposition()
+
+    def _animate_opacity(self, target: float) -> None:
+        self._fade_anim.stop()
+        self._fade_anim.setStartValue(self.windowOpacity())
+        self._fade_anim.setEndValue(max(0.0, min(1.0, float(target))))
+        self._fade_anim.start()
+
+    def _on_idle_timeout(self) -> None:
+        if not self._hovered and not self._menu_open:
+            self._animate_opacity(0.32)
+
+    def _on_menu_about_to_show(self) -> None:
+        self._menu_open = True
+        self._leave_timer.stop()
+        self._animate_opacity(1.0)
+
+    def _on_menu_about_to_hide(self) -> None:
+        self._menu_open = False
+        if not self._hovered:
+            self._leave_timer.start()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._leave_timer.stop()
+        self._animate_opacity(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        if not self._menu_open:
+            self._leave_timer.start()
+        super().leaveEvent(event)
 
     def set_current_animation(self, animation_id: str) -> None:
         if self._mode_btn is not None:
@@ -102,11 +194,26 @@ class OverlayControlPill(QWidget):
 
     def showEvent(self, event) -> None:
         self._reposition()
+        self.setWindowOpacity(1.0)
+        if not self._hovered and not self._menu_open:
+            self._leave_timer.start()
         super().showEvent(event)
+
+    def hideEvent(self, event) -> None:
+        self._leave_timer.stop()
+        self._fade_anim.stop()
+        super().hideEvent(event)
+
+    def _target_screen(self):
+        screens = QApplication.screens()
+        if screens:
+            idx = max(0, min(len(screens) - 1, self._target_screen_index))
+            return screens[idx]
+        return QApplication.primaryScreen()
 
     def _reposition(self) -> None:
         self.adjustSize()
-        screen = QApplication.primaryScreen()
+        screen = self._target_screen()
         if screen:
             geo = screen.availableGeometry()
             self.move(geo.right() - self.width() - 16, geo.top() + 16)

@@ -4,7 +4,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import re
+
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
@@ -12,6 +15,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
+from constellation.ui.beat_glow import BeatGlowRenderer
+from constellation.ui.palette import extract_album_palette
 from constellation.ui.themes import (
     THEME_PRESETS,
     contrast_text_color,
@@ -19,6 +24,7 @@ from constellation.ui.themes import (
     relative_luminance,
 )
 from constellation.ui.overlay_window import ConstellationOverlay, OverlayControlPill
+from constellation.ui.widgets import MiniPreviewWidget
 
 
 @pytest.fixture(scope="module")
@@ -60,7 +66,25 @@ class TestConstellationOverlayRendering:
             end_ms=3000,
         )
 
-    @pytest.mark.parametrize("anim_id", ["constellation", "kinetic_stack", "album_kinetic"])
+    def _sample_lines(self) -> list[Line]:
+        return [
+            Line(
+                words=[Word("Hold", 200, 500), Word("on", 500, 900)],
+                start_ms=200,
+                end_ms=900,
+            ),
+            self._sample_line(),
+            Line(
+                words=[Word("Under", 3100, 3600), Word("starlight", 3600, 4200)],
+                start_ms=3100,
+                end_ms=4200,
+            ),
+        ]
+
+    @pytest.mark.parametrize(
+        "anim_id",
+        ["constellation", "kinetic_stack", "album_kinetic", "karaoke_flow", "minimal_subtitles"],
+    )
     def test_renders_all_animation_modes_offscreen(self, qapp, anim_id: str):
         settings = AppearanceSettings(
             theme_id="arctic_silver",
@@ -71,13 +95,41 @@ class TestConstellationOverlayRendering:
             animation_id=anim_id,
         )
         overlay = ConstellationOverlay(settings)
+        assert overlay.testAttribute(Qt.WA_TransparentForMouseEvents)
         overlay.resize(1280, 720)
-        overlay.set_state(self._sample_line(), 2000)
+        lines = self._sample_lines()
+        overlay.set_lines(lines)
+        overlay.set_track_info("Starlight", "Muse")
+        overlay.set_state(lines[1], 2000)
 
         canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
         canvas.fill(0)
         overlay.render(canvas)
         assert not canvas.isNull()
+        if anim_id == "minimal_subtitles":
+            # Center remains transparent while bottom capsule is visible.
+            assert canvas.pixelColor(640, 360).alpha() == 0
+            assert canvas.pixelColor(640, int(720 * 0.86)).alpha() > 0
+        else:
+            assert canvas.pixelColor(640, 360).alpha() > 0
+        overlay.close()
+
+    def test_constellation_prev_line_fade_and_instrumental_badge(self, qapp):
+        overlay = ConstellationOverlay(AppearanceSettings(animation_id="constellation"))
+        overlay.resize(1280, 720)
+        lines = self._sample_lines()
+        overlay.set_state(lines[0], 700)
+        overlay.set_state(lines[1], 1100)  # triggers 250ms _prev_line fade-out
+        canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        assert canvas.pixelColor(640, 360).alpha() > 0
+
+        overlay.set_lines([])
+        overlay.set_track_info("Orion", "Artist", is_synced=True, is_instrumental=True)
+        overlay.set_state(None, 5000)
+        canvas.fill(0)
+        overlay.render(canvas)
         assert canvas.pixelColor(640, 360).alpha() > 0
         overlay.close()
 
@@ -98,9 +150,46 @@ class TestConstellationOverlayRendering:
         corner = img.pixelColor(0, 0)
         assert corner.alpha() == 255
         assert corner.red() >= 195
+
+        # Changing album art initiates crossfade cleanly.
+        art2 = QImage(640, 640, QImage.Format_ARGB32_Premultiplied)
+        art2.fill(QColor(40, 140, 220))
+        overlay.set_album_art(art2)
+        assert overlay._prev_blurred_art_pixmap is not None
         overlay.close()
 
-    def test_control_pill_has_accessible_names(self, qapp):
+    def test_set_album_palette_overrides_and_restores_colors(self, qapp):
+        settings = AppearanceSettings(border_primary_hex="#208aff", star_color_hex="#74a4ff")
+        overlay = ConstellationOverlay(settings)
+        overlay.set_album_palette(("#ff5500", "#aa2200", "#ffd080", "#ffaa88"))
+        assert overlay._c_primary.name() == "#ff5500"
+        assert overlay._c_star.name() == "#ffd080"
+
+        overlay.set_album_palette(None)
+        assert overlay._c_primary.name() == "#208aff"
+        assert overlay._c_star.name() == "#74a4ff"
+        overlay.close()
+
+    def test_set_idle_fade_clamps_and_fades_render(self, qapp):
+        overlay = ConstellationOverlay(AppearanceSettings(animation_id="kinetic_stack"))
+        overlay.resize(640, 360)
+        overlay.set_state(self._sample_line(), 2000)
+
+        overlay.set_idle_fade(-0.5)
+        assert overlay._idle_fade == 0.0
+        canvas = QImage(640, 360, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        assert canvas.pixelColor(320, 180).alpha() == 0
+
+        overlay.set_idle_fade(1.8)
+        assert overlay._idle_fade == 1.0
+        canvas.fill(0)
+        overlay.render(canvas)
+        assert canvas.pixelColor(320, 180).alpha() > 0
+        overlay.close()
+
+    def test_control_pill_has_accessible_names_and_collapse_expand(self, qapp):
         pill = OverlayControlPill(
             on_exit=lambda: None,
             on_settings=lambda: None,
@@ -108,4 +197,74 @@ class TestConstellationOverlayRendering:
         )
         assert pill._mode_btn is not None
         assert pill._mode_btn.accessibleName()
+        assert not pill.is_collapsed()
+        assert pill._toggle_btn.text() == "«"
+        assert pill._toggle_btn.accessibleName() == "Collapse overlay controls"
+
+        pill.toggle_collapsed()
+        assert pill.is_collapsed()
+        assert pill._toggle_btn.text() == "✦"
+        assert pill._toggle_btn.accessibleName() == "Expand overlay controls"
+        assert pill._mode_btn.isHidden()
+
+        pill.toggle_collapsed()
+        assert not pill.is_collapsed()
+        assert pill._toggle_btn.text() == "«"
+        assert pill._toggle_btn.accessibleName() == "Collapse overlay controls"
+        assert not pill._mode_btn.isHidden()
+
+        pill.set_target_screen(0)
         pill.close()
+
+    @pytest.mark.parametrize("anim_id", ["karaoke_flow", "minimal_subtitles"])
+    def test_mini_preview_renders_new_modes_offscreen(self, qapp, anim_id: str):
+        preview = MiniPreviewWidget(
+            AppearanceSettings(animation_id=anim_id, star_color_hex="#eef5ff")
+        )
+        preview.resize(580, 172)
+        img = QImage(580, 172, QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        preview.render(img)
+        assert not img.isNull()
+        assert img.pixelColor(290, 134).alpha() > 0
+        preview.close()
+
+
+class TestBeatGlowAndPalette:
+    def test_estimate_tempo_bpm_and_clamping(self):
+        assert BeatGlowRenderer.estimate_tempo_bpm([]) == 111.0
+
+        # 500ms word spacing -> 120 BPM
+        steady_lines = [
+            Line(
+                words=[
+                    Word("one", 1000, 1500),
+                    Word("two", 1500, 2000),
+                    Word("three", 2000, 2500),
+                    Word("four", 2500, 3000),
+                ],
+                start_ms=1000,
+                end_ms=3000,
+            )
+        ]
+        bpm = BeatGlowRenderer.estimate_tempo_bpm(steady_lines)
+        assert 119.0 <= bpm <= 121.0
+
+        renderer = BeatGlowRenderer(AppearanceSettings())
+        renderer.set_tempo_bpm(30.0)
+        assert renderer._tempo_bpm == 64.0
+        renderer.set_tempo_bpm(220.0)
+        assert renderer._tempo_bpm == 152.0
+
+    def test_extract_album_palette_returns_hex_tuple_and_fallback(self):
+        fallback = ("#112233", "#445566", "#778899", "#aabbcc")
+        assert extract_album_palette(None, fallback=fallback) == fallback
+        assert extract_album_palette(QImage(), fallback=fallback) == fallback
+
+        img = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
+        img.fill(QColor(220, 60, 90))
+        palette = extract_album_palette(img, fallback=fallback)
+        assert len(palette) == 4
+        hex_re = re.compile(r"^#[0-9a-fA-F]{6}$")
+        for col in palette:
+            assert hex_re.match(col)

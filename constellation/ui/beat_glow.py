@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import random
+import statistics
 from typing import List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QPointF
@@ -27,10 +28,55 @@ class BeatGlowRenderer:
 
     def __init__(self, settings: AppearanceSettings):
         self._border_seed: int = 731
+        self._tempo_bpm: float = 111.0
         self._lobe_positions: List[float] = [0.08, 0.42, 0.74]
         self._lobe_hues: List[float] = [0.05, 0.38, 0.72]
         self._palette: Tuple[QColor, QColor, QColor, QColor] = ()  # type: ignore[assignment]
         self.set_appearance(settings)
+
+    @staticmethod
+    def estimate_tempo_bpm(lines: List[Line]) -> float:
+        """Estimate lyric cadence BPM from word onset intervals, clamped to [64.0, 152.0]."""
+        if not lines:
+            return 111.0
+
+        deltas: List[int] = []
+        prev_start: Optional[int] = None
+        for line in lines:
+            for word in line.words:
+                if prev_start is not None:
+                    dt = word.start_ms - prev_start
+                    if 140 <= dt <= 2200:
+                        deltas.append(dt)
+                prev_start = word.start_ms
+
+        if len(deltas) < 2:
+            deltas = [
+                lines[i + 1].start_ms - lines[i].start_ms
+                for i in range(len(lines) - 1)
+                if 300 <= (lines[i + 1].start_ms - lines[i].start_ms) <= 4000
+            ]
+
+        if not deltas:
+            return 111.0
+
+        median_dt = float(statistics.median(deltas))
+        if median_dt <= 0.0:
+            return 111.0
+
+        bpm = 60_000.0 / median_dt
+        while bpm < 64.0:
+            bpm *= 2.0
+        while bpm > 152.0:
+            bpm *= 0.5
+        return round(max(64.0, min(152.0, bpm)), 2)
+
+    def set_tempo_bpm(self, bpm: float) -> None:
+        """Update the adaptive Beat Glow pulse tempo in BPM, clamped to [64.0, 152.0]."""
+        if not math.isfinite(bpm):
+            self._tempo_bpm = 111.0
+            return
+        self._tempo_bpm = max(64.0, min(152.0, float(bpm)))
 
     def set_appearance(self, settings: AppearanceSettings) -> None:
         c_primary = QColor(settings.border_primary_hex)
@@ -132,10 +178,10 @@ class BeatGlowRenderer:
         nxt = (idx + 1) % len(palette)
         return _blend_colors(palette[idx], palette[nxt], scaled - int(scaled))
 
-    @staticmethod
-    def _compute_beat_pulse(line: Optional[Line], progress_ms: int) -> float:
+    def _compute_beat_pulse(self, line: Optional[Line], progress_ms: int) -> float:
         t_sec = progress_ms / 1000.0
-        steady = (math.sin(t_sec * math.tau / 0.54) + 1.0) * 0.5
+        period = 60.0 / max(64.0, min(152.0, self._tempo_bpm))
+        steady = (math.sin(t_sec * math.tau / period) + 1.0) * 0.5
         onset_boost = 0.0
         if line:
             for word in line.words:
@@ -254,3 +300,6 @@ class BeatGlowRenderer:
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(rim_path)
         painter.restore()
+
+
+estimate_tempo_bpm = BeatGlowRenderer.estimate_tempo_bpm

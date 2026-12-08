@@ -232,7 +232,11 @@ class MiniPreviewWidget(QWidget):
         painter.setClipPath(clip)
 
         bg_alpha = int(255 * (self._settings.background_opacity / 100.0))
-        painter.fillRect(self.rect(), QColor(4, 7, 15, bg_alpha))
+        if self._settings.animation_id == "minimal_subtitles":
+            # Keep center visibly clear/airy in preview to reflect transparent desktop subtitles.
+            painter.fillRect(self.rect(), QColor(14, 18, 30, max(45, bg_alpha // 4)))
+        else:
+            painter.fillRect(self.rect(), QColor(4, 7, 15, bg_alpha))
 
         c_primary = QColor(self._settings.border_primary_hex)
         c_secondary = QColor(self._settings.border_secondary_hex)
@@ -332,6 +336,70 @@ class MiniPreviewWidget(QWidget):
             painter.restore()
 
             painter.restore()
+        elif self._settings.animation_id == "karaoke_flow":
+            past_font = QFont("Segoe UI", max(9, int(round(10.5 * font_scale))), QFont.DemiBold)
+            active_font = QFont("Segoe UI", max(12, int(round(14.5 * font_scale))), QFont.Black)
+            next_font = QFont("Segoe UI", max(9, int(round(11 * font_scale))), QFont.Bold)
+
+            painter.setFont(past_font)
+            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 115))
+            painter.drawText(QRectF(20, h * 0.17, w - 40, 26), Qt.AlignCenter, "Hold on just a moment")
+
+            halo = QRadialGradient(QPointF(w * 0.5, h * 0.50), w * 0.34)
+            halo.setColorAt(0.0, QColor(c_star.red(), c_star.green(), c_star.blue(), 42))
+            halo.setColorAt(1.0, QColor(c_star.red(), c_star.green(), c_star.blue(), 0))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(halo)
+            painter.drawEllipse(QPointF(w * 0.5, h * 0.50), w * 0.34, 24.0)
+
+            painter.setFont(active_font)
+            fm = painter.fontMetrics()
+            words = ("Wait", "another", "minute")
+            active_word = min(2, int(self._phase_ms / 1600.0))
+            space_w = fm.horizontalAdvance(" ")
+            widths = [fm.horizontalAdvance(wd) for wd in words]
+            total_w = sum(widths) + space_w * 2
+            cx = w * 0.5 - total_w * 0.5
+            cy = h * 0.50 + (fm.ascent() - fm.height() * 0.5)
+            for idx, (wd, ww) in enumerate(zip(words, widths)):
+                if idx < active_word:
+                    painter.setPen(QColor(246, 249, 255))
+                elif idx == active_word:
+                    painter.setPen(c_star)
+                else:
+                    painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 135))
+                painter.drawText(QPointF(cx, cy), wd)
+                cx += ww + space_w
+
+            painter.setFont(next_font)
+            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 145))
+            painter.drawText(QRectF(20, h * 0.68, w - 40, 26), Qt.AlignCenter, "Underneath the neon sky")
+        elif self._settings.animation_id == "minimal_subtitles":
+            cap_w = min(w - 48.0, max(220.0, w * 0.72))
+            cap_h = 46.0
+            cap_rect = QRectF((w - cap_w) * 0.5, h * 0.78 - cap_h * 0.5, cap_w, cap_h)
+            cap_path = QPainterPath()
+            cap_path.addRoundedRect(cap_rect, 13.0, 13.0)
+            painter.fillPath(cap_path, QColor(12, 15, 25, int(222 * (self._settings.background_opacity / 100.0))))
+            painter.setPen(QPen(QColor(c_star.red(), c_star.green(), c_star.blue(), 92), 1.0))
+            painter.drawPath(cap_path)
+
+            main_font = QFont("Segoe UI", max(10, int(round(11.5 * font_scale))), QFont.Bold)
+            sub_font = QFont("Segoe UI", max(7, int(round(8.2 * font_scale))), QFont.DemiBold)
+            painter.setFont(main_font)
+            painter.setPen(QColor(246, 249, 255))
+            painter.drawText(
+                QRectF(cap_rect.left() + 14, cap_rect.top() + 6, cap_w - 28, 20),
+                Qt.AlignCenter,
+                "Wait another minute tonight",
+            )
+            painter.setFont(sub_font)
+            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 175))
+            painter.drawText(
+                QRectF(cap_rect.left() + 14, cap_rect.top() + 26, cap_w - 28, 14),
+                Qt.AlignCenter,
+                "Underneath the neon sky",
+            )
         else:
             pts = [
                 QPointF(w * 0.28, h * 0.45),

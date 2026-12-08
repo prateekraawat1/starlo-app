@@ -4,14 +4,18 @@ lyrics across multiple extensible animation modes:
   - Constellation Stars (4-pointed sparkle stars + Beat Glow)
   - Kinetic Stack (stacked dynamic typography + tilted highlight banners + icons)
   - Album Art Float (blurred album artwork backdrop + bottom-to-middle float)
+  - Karaoke Flow (Apple-Music-style multi-line scrolling lyrics)
+  - Minimal Subtitles (bottom-anchored frosted glass capsule)
 """
 from __future__ import annotations
 
+from bisect import bisect_right
+from dataclasses import replace
 import math
 import random
 from typing import Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt, QPointF, QRectF
+from PySide6.QtCore import QElapsedTimer, Qt, QPointF, QRectF
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -61,12 +65,15 @@ class ConstellationOverlay(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
+        self._settings = settings or AppearanceSettings()
+        self._target_screen_index: int = self._settings.target_screen_index
         self._sync_screen_geometry()
 
-        self._settings = settings or AppearanceSettings()
         self._beat_glow = BeatGlowRenderer(self._settings)
         self._line: Optional[Line] = None
+        self._all_lines: List[Line] = []
         self._prev_line: Optional[Line] = None
+        self._prev_points: List[QPointF] = []
         self._prev_line_fade_start_ms: int = 0
         self._progress_ms: int = 0
         self._last_progress_ms: int = 0
@@ -74,7 +81,19 @@ class ConstellationOverlay(QWidget):
 
         self._raw_album_art: Optional[QImage] = None
         self._blurred_art_pixmap: Optional[QPixmap] = None
+        self._prev_blurred_art_pixmap: Optional[QPixmap] = None
+        self._art_fade_timer = QElapsedTimer()
+        self._card_art_pixmap: Optional[QPixmap] = None
         self._blurred_art_size: Tuple[int, int, float] = (0, 0, 1.0)
+
+        self._track_name: str = ""
+        self._artist_name: str = ""
+        self._is_synced: bool = True
+        self._is_instrumental: bool = False
+        self._track_card_timer = QElapsedTimer()
+
+        self._album_palette_override: Optional[Tuple[str, str, str, str]] = None
+        self._idle_fade: float = 1.0
 
         # Cached theme colors & fonts rebuilt only when appearance changes.
         self._c_primary = QColor()
@@ -85,6 +104,14 @@ class ConstellationOverlay(QWidget):
         self._hero_white = QColor()
         self._active_font = QFont()
         self._past_font = QFont()
+        self._karaoke_active_font = QFont()
+        self._karaoke_near_font = QFont()
+        self._karaoke_far_font = QFont()
+        self._minimal_main_font = QFont()
+        self._minimal_sub_font = QFont()
+        self._card_title_font = QFont("Segoe UI Variable", 10, QFont.Bold)
+        self._card_artist_font = QFont("Segoe UI Variable", 9, QFont.Medium)
+        self._badge_font = QFont()
         self._sync_cached_theme()
 
         # Strategy registry for lyric animations.
@@ -92,6 +119,8 @@ class ConstellationOverlay(QWidget):
             "constellation": self._render_constellation_mode,
             "kinetic_stack": self._render_kinetic_stack_mode,
             "album_kinetic": self._render_album_kinetic_mode,
+            "karaoke_flow": self._render_karaoke_flow_mode,
+            "minimal_subtitles": self._render_minimal_subtitles_mode,
         }
 
         bg_rng = random.Random(731)
@@ -110,18 +139,38 @@ class ConstellationOverlay(QWidget):
             for _ in range(150)
         ]
 
+    def _target_screen(self):
+        screens = QApplication.screens()
+        if screens:
+            idx = max(0, min(len(screens) - 1, self._target_screen_index))
+            return screens[idx]
+        return QApplication.primaryScreen()
+
     def _sync_screen_geometry(self) -> None:
-        screen = QApplication.primaryScreen()
+        screen = self._target_screen()
         if screen:
             geo = screen.geometry()
             if self.geometry() != geo:
                 self.setGeometry(geo)
 
+    def _effective_settings(self) -> AppearanceSettings:
+        if self._album_palette_override is None:
+            return self._settings
+        p_hex, s_hex, st_hex, ln_hex = self._album_palette_override
+        return replace(
+            self._settings,
+            border_primary_hex=p_hex,
+            border_secondary_hex=s_hex,
+            star_color_hex=st_hex,
+            line_color_hex=ln_hex,
+        )
+
     def _sync_cached_theme(self) -> None:
-        self._c_primary = QColor(self._settings.border_primary_hex)
-        self._c_secondary = QColor(self._settings.border_secondary_hex)
-        self._c_star = QColor(self._settings.star_color_hex)
-        self._c_line = QColor(self._settings.line_color_hex)
+        eff = self._effective_settings()
+        self._c_primary = QColor(eff.border_primary_hex)
+        self._c_secondary = QColor(eff.border_secondary_hex)
+        self._c_star = QColor(eff.star_color_hex)
+        self._c_line = QColor(eff.line_color_hex)
         self._pill_text_color = contrast_text_color(self._c_star)
         self._hero_white = QColor(
             min(255, 238 + self._c_star.red() // 15),
@@ -131,24 +180,91 @@ class ConstellationOverlay(QWidget):
         mult = self._font_scale_multiplier()
         self._active_font = QFont("Segoe UI", int(round(24 * mult)), QFont.Bold)
         self._past_font = QFont("Segoe UI", int(round(11 * mult)), QFont.DemiBold)
+        self._karaoke_active_font = QFont("Segoe UI", max(20, int(round(32 * mult))), QFont.Black)
+        self._karaoke_near_font = QFont("Segoe UI", max(14, int(round(20 * mult))), QFont.Bold)
+        self._karaoke_far_font = QFont("Segoe UI", max(12, int(round(16 * mult))), QFont.DemiBold)
+        self._minimal_main_font = QFont("Segoe UI", max(14, int(round(20 * mult))), QFont.Bold)
+        self._minimal_sub_font = QFont("Segoe UI", max(10, int(round(12 * mult))), QFont.DemiBold)
+        self._badge_font = QFont("Segoe UI Variable", max(11, int(round(13 * mult))), QFont.DemiBold)
 
     def set_appearance(self, settings: AppearanceSettings) -> None:
         self._settings = settings
-        self._beat_glow.set_appearance(settings)
+        if not settings.album_sync_colors:
+            self._album_palette_override = None
+        if self._target_screen_index != settings.target_screen_index:
+            self._target_screen_index = settings.target_screen_index
+            self._sync_screen_geometry()
+        eff = self._effective_settings()
+        self._beat_glow.set_appearance(eff)
         self._sync_cached_theme()
+        self.update()
+
+    def set_lines(self, lines: List[Line]) -> None:
+        """Provide the full synced track lines for multi-line modes and tempo estimation."""
+        self._all_lines = list(lines)
+        self._beat_glow.set_tempo_bpm(BeatGlowRenderer.estimate_tempo_bpm(self._all_lines))
+        self.update()
+
+    def set_track_info(
+        self,
+        track_name: str,
+        artist_name: str,
+        is_synced: bool = True,
+        is_instrumental: bool = False,
+    ) -> None:
+        """Update track metadata and instrumental/sync flags for overlay badges and cover card."""
+        clean_track = track_name.strip()
+        clean_artist = artist_name.strip()
+        if clean_track and (clean_track, clean_artist) != (self._track_name, self._artist_name):
+            self._track_card_timer.restart()
+        self._track_name = clean_track
+        self._artist_name = clean_artist
+        self._is_synced = bool(is_synced)
+        self._is_instrumental = bool(is_instrumental)
+        self.update()
+
+    def set_album_palette(self, palette: Optional[Tuple[str, str, str, str]]) -> None:
+        """Temporarily override overlay colors with album palette, or pass None to restore."""
+        self._album_palette_override = palette
+        eff = self._effective_settings()
+        self._beat_glow.set_appearance(eff)
+        self._sync_cached_theme()
+        self.update()
+
+    def set_idle_fade(self, factor: float) -> None:
+        """Set overall overlay opacity multiplier clamped to [0.0, 1.0]."""
+        self._idle_fade = max(0.0, min(1.0, float(factor)))
+        self.update()
+
+    def set_target_screen(self, screen_index: int) -> None:
+        """Move and resize the overlay onto the target display screen."""
+        self._target_screen_index = max(0, int(screen_index))
+        self._sync_screen_geometry()
         self.update()
 
     def set_album_art(self, image: Optional[QImage]) -> None:
         """Update the current song's album artwork and rebuild blurred backdrop cache."""
+        if self._blurred_art_pixmap is not None:
+            self._prev_blurred_art_pixmap = self._blurred_art_pixmap
+            self._art_fade_timer.restart()
+        else:
+            self._prev_blurred_art_pixmap = None
+
         self._raw_album_art = image if (image is not None and not image.isNull()) else None
         self._blurred_art_pixmap = None
         self._blurred_art_size = (0, 0, 1.0)
+        if self._raw_album_art is not None:
+            thumb = self._raw_album_art.scaled(96, 96, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            self._card_art_pixmap = QPixmap.fromImage(thumb)
+        else:
+            self._card_art_pixmap = None
         self.update()
 
     def set_state(self, line: Optional[Line], progress_ms: int) -> None:
         if line is not self._line:
             if self._line is not None:
                 self._prev_line = self._line
+                self._prev_points = list(self._points)
                 self._prev_line_fade_start_ms = progress_ms
             self._beat_glow.reset_line_seed(line)
             self._points = (
@@ -323,9 +439,13 @@ class ConstellationOverlay(QWidget):
             painter.setPen(Qt.NoPen)
             painter.drawEllipse(QPointF(x_ratio * w, y_ratio * h), radius, radius)
 
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._settings)
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+
+        self._draw_constellation_fade_out(painter)
 
         if not self._line or not self._line.words:
+            if self._is_instrumental and not self._all_lines:
+                self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
             return
 
         points = self._points
@@ -336,6 +456,7 @@ class ConstellationOverlay(QWidget):
         traveling_end = None
         traveling_ease = 0.0
 
+        upcoming_line_pen = QPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 38), 1.0, Qt.DotLine)
         for i in range(len(points) - 1):
             word_start = self._line.words[i].start_ms
             destination_start = self._line.words[i + 1].start_ms
@@ -385,7 +506,9 @@ class ConstellationOverlay(QWidget):
 
                     painter.setBrush(QColor(232, 244, 255, 235))
                     painter.drawPath(sparkle_star_path(traveling_end, 6.8, pinch=0.075))
-                break
+            else:
+                painter.setPen(upcoming_line_pen)
+                painter.drawLine(points[i], points[i + 1])
 
         if traveling_index is not None and traveling_end is not None and traveling_ease > 0.35:
             destination_point = points[traveling_index + 1]
@@ -399,11 +522,19 @@ class ConstellationOverlay(QWidget):
 
         mult = self._font_scale_multiplier()
         base_reticle = 22.0 * mult
+        upcoming_reticle_pen = QPen(QColor(c_star.red(), c_star.green(), c_star.blue(), 38), 1.0, Qt.DotLine)
+        upcoming_star_brush = QColor(c_star.red(), c_star.green(), c_star.blue(), 38)
 
         for word, point in zip(self._line.words, points):
             reached = self._progress_ms >= word.start_ms
             active = word.start_ms <= self._progress_ms < word.end_ms
             if not reached:
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(upcoming_reticle_pen)
+                painter.drawEllipse(point, 8.5 * mult, 8.5 * mult)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(upcoming_star_brush)
+                painter.drawPath(sparkle_star_path(point, 4.8 * mult, pinch=0.09))
                 continue
 
             if active:
@@ -462,6 +593,36 @@ class ConstellationOverlay(QWidget):
                 label_rect = QRectF(point.x() - 150.0, point.y() + 8.0, 300.0, 26.0)
                 painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, word.text)
 
+    def _draw_constellation_fade_out(self, painter: QPainter) -> None:
+        if (
+            self._prev_line is None
+            or self._prev_line is self._line
+            or not self._prev_points
+        ):
+            return
+        handoff_ms = self._progress_ms - self._prev_line_fade_start_ms
+        if not (0 <= handoff_ms < 250):
+            return
+
+        fade_alpha = max(0.0, 1.0 - (handoff_ms / 250.0))
+        c_star = self._c_star
+        c_line = self._c_line
+        painter.save()
+        painter.setOpacity(painter.opacity() * fade_alpha)
+        painter.setPen(QPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 150), 1.0))
+        for i in range(len(self._prev_points) - 1):
+            painter.drawLine(self._prev_points[i], self._prev_points[i + 1])
+
+        painter.setFont(self._past_font)
+        for word, point in zip(self._prev_line.words, self._prev_points):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(c_star.red(), c_star.green(), c_star.blue(), 190))
+            painter.drawPath(sparkle_star_path(point, 6.2, pinch=0.08))
+            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 180))
+            label_rect = QRectF(point.x() - 140.0, point.y() + 8.0, 280.0, 24.0)
+            painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, word.text)
+        painter.restore()
+
     # ------------------------------------------------------------------
     # Mode 2 & 3 Shared Kinetic Stacked Typography
     # ------------------------------------------------------------------
@@ -515,7 +676,7 @@ class ConstellationOverlay(QWidget):
         base_unit = min(self.width(), self.height()) * 0.072 * font_mult
 
         row_specs: List[
-            Tuple[str, float, float, int, Optional[str], QFont, QFontMetricsF, float, bool, bool, bool]
+            Tuple[str, float, float, int, Optional[str], QFont, QFontMetricsF, float, bool, bool, bool, int]
         ] = []
         total_height = 0.0
 
@@ -557,7 +718,7 @@ class ConstellationOverlay(QWidget):
             row_h = fm.height() * (1.04 if is_pill else 0.94)
             total_height += row_h
             row_specs.append(
-                (row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill)
+                (row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill, elapsed_ms)
             )
 
         if not row_specs:
@@ -565,9 +726,9 @@ class ConstellationOverlay(QWidget):
 
         y_cursor = center_pos.y() - total_height * 0.5
         painter.save()
-        painter.setOpacity(max(0.0, min(1.0, global_alpha)))
+        painter.setOpacity(painter.opacity() * max(0.0, min(1.0, global_alpha)))
 
-        for row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill in row_specs:
+        for row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill, elapsed_ms in row_specs:
             text_w = fm.horizontalAdvance(row_text)
             icon_size = pt_size * 0.88 if glyph else 0.0
             icon_gap = pt_size * 0.28 if glyph else 0.0
@@ -617,14 +778,23 @@ class ConstellationOverlay(QWidget):
             if glyph:
                 glyph_x = text_left + text_w + (pt_size * 0.38 if is_pill else icon_gap) + icon_size * 0.5
                 glyph_center = QPointF(glyph_x, -fm.height() * 0.04)
+                glyph_t = min(1.0, elapsed_ms / 240.0) if progressive else 1.0
+                glyph_ease = 1.0 - (1.0 - glyph_t) ** 3
+                glyph_scale = 0.65 + 0.35 * glyph_ease
+                glyph_alpha = 0.25 + 0.75 * glyph_ease
+                painter.save()
+                painter.translate(glyph_center)
+                painter.scale(glyph_scale, glyph_scale)
+                painter.setOpacity(painter.opacity() * glyph_alpha)
                 draw_lyric_glyph(
                     painter,
                     glyph,
-                    glyph_center,
+                    QPointF(0.0, 0.0),
                     icon_size,
                     accent,
                     tilt_deg=-tilt * 0.5,
                 )
+                painter.restore()
 
             painter.restore()
 
@@ -641,7 +811,7 @@ class ConstellationOverlay(QWidget):
         ambient.setColorAt(1.0, QColor(10, 10, 14, 0))
         painter.fillRect(self.rect(), ambient)
 
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._settings)
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
 
         if self._line and self._line.words:
             self._draw_kinetic_line(
@@ -652,6 +822,8 @@ class ConstellationOverlay(QWidget):
                 global_alpha=1.0,
                 progressive=True,
             )
+        elif self._is_instrumental and not self._all_lines:
+            self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
 
     # ------------------------------------------------------------------
     # Mode 3: Album Art Backdrop + Bottom-to-Middle Floating Kinetic Lyrics
@@ -706,24 +878,161 @@ class ConstellationOverlay(QWidget):
         self._blurred_art_size = cache_key
         return self._blurred_art_pixmap
 
+    def _draw_blurred_backdrop_pixmap(
+        self, painter: QPainter, w: int, h: int, pix: QPixmap, breathe: float, opacity: float
+    ) -> None:
+        if opacity <= 0.005:
+            return
+        painter.save()
+        painter.setOpacity(painter.opacity() * max(0.0, min(1.0, opacity)))
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.translate(w * 0.5, h * 0.5)
+        painter.scale(breathe, breathe)
+        painter.drawPixmap(
+            QRectF(-w * 0.5, -h * 0.5, float(w), float(h)), pix, QRectF(pix.rect())
+        )
+        painter.restore()
+
+    def _draw_album_info_card(self, painter: QPainter, w: int, h: int) -> None:
+        if not self._settings.show_album_card or not self._track_name:
+            return
+
+        card_w = min(330.0, max(210.0, w * 0.25))
+        card_h = 66.0
+        inset_x = max(24.0, w * 0.028)
+        inset_y = max(24.0, h * 0.035)
+        card_rect = QRectF(inset_x, h - card_h - inset_y, card_w, card_h)
+
+        is_new_track = self._track_card_timer.isValid() and self._track_card_timer.elapsed() < 4500
+        glow_frac = max(0.0, 1.0 - self._track_card_timer.elapsed() / 4500.0) if is_new_track else 0.0
+        card_alpha = 0.96 if is_new_track else 0.78
+
+        painter.save()
+        painter.setOpacity(painter.opacity() * card_alpha)
+
+        if glow_frac > 0.02:
+            glow_rect = card_rect.adjusted(-4.0, -4.0, 4.0, 4.0)
+            glow_path = QPainterPath()
+            glow_path.addRoundedRect(glow_rect, 17.0, 17.0)
+            painter.fillPath(
+                glow_path,
+                QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), int(46 * glow_frac)),
+            )
+
+        card_path = QPainterPath()
+        card_path.addRoundedRect(card_rect, 14.0, 14.0)
+        painter.fillPath(card_path, QColor(14, 17, 28, 212))
+
+        border_col = (
+            QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), int(130 * glow_frac + 48))
+            if glow_frac > 0.02
+            else QColor(255, 255, 255, 42)
+        )
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(card_path)
+
+        thumb_size = 46.0
+        thumb_rect = QRectF(card_rect.left() + 10.0, card_rect.top() + 10.0, thumb_size, thumb_size)
+        thumb_clip = QPainterPath()
+        thumb_clip.addRoundedRect(thumb_rect, 8.0, 8.0)
+        painter.save()
+        painter.setClipPath(thumb_clip)
+        if self._card_art_pixmap is not None:
+            painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            painter.drawPixmap(thumb_rect, self._card_art_pixmap, QRectF(self._card_art_pixmap.rect()))
+        else:
+            painter.fillRect(thumb_rect, QColor(self._c_primary.red(), self._c_primary.green(), self._c_primary.blue(), 120))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(245, 250, 255, 220))
+            painter.drawPath(sparkle_star_path(thumb_rect.center(), 12.0, pinch=0.10))
+        painter.restore()
+
+        text_left = thumb_rect.right() + 12.0
+        text_w = max(40.0, card_rect.right() - text_left - 12.0)
+
+        painter.setFont(self._card_title_font)
+        fm_title = painter.fontMetrics()
+        elided_title = fm_title.elidedText(self._track_name, Qt.ElideRight, int(text_w))
+        painter.setPen(QColor(246, 249, 255, 245))
+        painter.drawText(
+            QRectF(text_left, card_rect.top() + 13.0, text_w, 22.0),
+            Qt.AlignLeft | Qt.AlignVCenter,
+            elided_title,
+        )
+
+        if self._artist_name:
+            painter.setFont(self._card_artist_font)
+            fm_art = painter.fontMetrics()
+            elided_artist = fm_art.elidedText(self._artist_name, Qt.ElideRight, int(text_w))
+            painter.setPen(QColor(self._c_line.red(), self._c_line.green(), self._c_line.blue(), 210))
+            painter.drawText(
+                QRectF(text_left, card_rect.top() + 34.0, text_w, 20.0),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                elided_artist,
+            )
+
+        painter.restore()
+
+    def _draw_instrumental_badge(self, painter: QPainter, w: int, h: int, center_y: float) -> None:
+        label = "Instrumental · Enjoy the music"
+        painter.save()
+        painter.setFont(self._badge_font)
+        fm = QFontMetricsF(self._badge_font)
+        text_w = fm.horizontalAdvance(label)
+        pill_w = min(w * 0.80, text_w + 58.0)
+        pill_h = max(42.0, fm.height() + 20.0)
+        pill_rect = QRectF((w - pill_w) * 0.5, center_y - pill_h * 0.5, pill_w, pill_h)
+
+        pill_path = QPainterPath()
+        pill_path.addRoundedRect(pill_rect, pill_h * 0.5, pill_h * 0.5)
+        bg_alpha = int(205 * (self._settings.background_opacity / 100.0))
+        painter.fillPath(pill_path, QColor(14, 18, 30, bg_alpha))
+        painter.setPen(QPen(QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), 110), 1.0))
+        painter.drawPath(pill_path)
+
+        star_center = QPointF(pill_rect.left() + 22.0, pill_rect.center().y())
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self._c_star)
+        painter.drawPath(sparkle_star_path(star_center, 7.5, pinch=0.10))
+
+        painter.setPen(self._hero_white)
+        painter.drawText(
+            QRectF(pill_rect.left() + 36.0, pill_rect.top(), pill_w - 48.0, pill_h),
+            Qt.AlignVCenter | Qt.AlignLeft,
+            label,
+        )
+        painter.restore()
+
     def _render_album_kinetic_mode(self, painter: QPainter) -> None:
         w, h = self.width(), self.height()
         bg_opacity = self._settings.background_opacity / 100.0
 
         painter.fillRect(self.rect(), QColor(8, 10, 16, int(255 * bg_opacity)))
 
+        t_sec = self._progress_ms / 1000.0
+        breathe = 1.04 + 0.035 * math.sin(t_sec * 0.45)
         art_pix = self._ensure_blurred_album_art(w, h)
-        if art_pix is not None:
-            t_sec = self._progress_ms / 1000.0
-            breathe = 1.04 + 0.035 * math.sin(t_sec * 0.45)
-            painter.save()
-            painter.setOpacity(bg_opacity)
-            painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            painter.translate(w * 0.5, h * 0.5)
-            painter.scale(breathe, breathe)
-            painter.drawPixmap(QRectF(-w * 0.5, -h * 0.5, float(w), float(h)), art_pix, QRectF(art_pix.rect()))
-            painter.restore()
+        fading = (
+            self._prev_blurred_art_pixmap is not None
+            and self._art_fade_timer.isValid()
+            and self._art_fade_timer.elapsed() < 500
+        )
+
+        if fading and self._prev_blurred_art_pixmap is not None:
+            fade_t = max(0.0, min(1.0, self._art_fade_timer.elapsed() / 500.0))
+            self._draw_blurred_backdrop_pixmap(
+                painter, w, h, self._prev_blurred_art_pixmap, breathe, bg_opacity * (1.0 - fade_t)
+            )
+            if art_pix is not None:
+                self._draw_blurred_backdrop_pixmap(
+                    painter, w, h, art_pix, breathe, bg_opacity * fade_t
+                )
+        elif art_pix is not None:
+            self._prev_blurred_art_pixmap = None
+            self._draw_blurred_backdrop_pixmap(painter, w, h, art_pix, breathe, bg_opacity)
         else:
+            self._prev_blurred_art_pixmap = None
             c1 = self._c_primary
             c2 = self._c_secondary
             fallback = QRadialGradient(QPointF(w * 0.42, h * 0.45), max(w, h) * 0.65)
@@ -739,7 +1048,7 @@ class ConstellationOverlay(QWidget):
         vignette.setColorAt(1.0, QColor(4, 5, 10, int(155 * bg_opacity)))
         painter.fillRect(self.rect(), vignette)
 
-        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._settings)
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
 
         if self._prev_line is not None and self._prev_line is not self._line:
             handoff_ms = self._progress_ms - self._prev_line_fade_start_ms
@@ -758,37 +1067,261 @@ class ConstellationOverlay(QWidget):
                     progressive=False,
                 )
 
-        if not self._line or not self._line.words:
+        if self._line and self._line.words:
+            span = max(self._line.end_ms - self._line.start_ms, 400)
+            frac = max(0.0, min(1.0, (self._progress_ms - self._line.start_ms) / span))
+
+            if frac < 0.78:
+                rise_t = min(1.0, frac / 0.56)
+                rise_ease = 1.0 - (1.0 - rise_t) ** 3
+                y_pos = h * (0.79 - 0.31 * rise_ease)
+                scale = 0.62 + 0.44 * rise_ease
+                alpha = min(1.0, frac / 0.14) if frac < 0.14 else 1.0
+            else:
+                exit_t = (frac - 0.78) / 0.22
+                exit_ease = exit_t * exit_t
+                y_pos = h * (0.48 - 0.11 * exit_ease)
+                scale = 1.06 - 0.30 * exit_ease
+                alpha = 1.0 - 0.65 * exit_ease
+
+            self._draw_kinetic_line(
+                painter,
+                self._line,
+                QPointF(w * 0.5, y_pos),
+                global_scale=scale,
+                global_alpha=alpha,
+                progressive=True,
+            )
+        elif self._is_instrumental and not self._all_lines:
+            self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
+
+        self._draw_album_info_card(painter, w, h)
+
+    # ------------------------------------------------------------------
+    # Mode 4: Karaoke Flow (Apple-Music-style multi-line scrolling lyrics)
+    # ------------------------------------------------------------------
+
+    def _active_line_index(self, lines_source: List[Line]) -> int:
+        if not lines_source:
+            return -1
+        if self._line is not None:
+            for idx, ln in enumerate(lines_source):
+                if ln is self._line or (ln.start_ms == self._line.start_ms and ln.text == self._line.text):
+                    return idx
+        idx = bisect_right(lines_source, self._progress_ms, key=lambda ln: ln.start_ms) - 1
+        return max(0, min(len(lines_source) - 1, idx))
+
+    def _draw_karaoke_active_line(
+        self, painter: QPainter, line: Line, center_x: float, center_y: float, max_w: float
+    ) -> None:
+        if not line.words:
+            return
+        font = self._karaoke_active_font
+        fm = QFontMetricsF(font)
+        space_w = fm.horizontalAdvance(" ")
+        word_widths = [fm.horizontalAdvance(w.text) for w in line.words]
+        total_w = sum(word_widths) + space_w * max(0, len(line.words) - 1)
+        fit_scale = min(1.0, max_w / max(1.0, total_w))
+
+        painter.save()
+        painter.translate(center_x, center_y)
+        if fit_scale < 1.0:
+            painter.scale(fit_scale, fit_scale)
+
+        halo = QRadialGradient(QPointF(0.0, 0.0), max(140.0, total_w * 0.55))
+        halo.setColorAt(0.0, QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), 42))
+        halo.setColorAt(1.0, QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), 0))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(halo)
+        painter.drawEllipse(QPointF(0.0, 0.0), max(140.0, total_w * 0.55), fm.height() * 0.95)
+
+        cursor_x = -total_w * 0.5
+        baseline_y = fm.ascent() - fm.height() * 0.5
+        painter.setFont(font)
+
+        for word, ww in zip(line.words, word_widths):
+            if self._progress_ms >= word.end_ms:
+                col = self._hero_white
+                word_scale = 1.0
+            elif self._progress_ms >= word.start_ms:
+                span = max(1, word.end_ms - word.start_ms)
+                frac = max(0.0, min(1.0, (self._progress_ms - word.start_ms) / span))
+                col = self._c_star
+                word_scale = 1.0 + 0.055 * math.sin(frac * math.pi)
+            else:
+                col = QColor(self._c_line.red(), self._c_line.green(), self._c_line.blue(), 135)
+                word_scale = 1.0
+
+            word_cx = cursor_x + ww * 0.5
+            painter.save()
+            painter.translate(word_cx, 0.0)
+            if word_scale != 1.0:
+                painter.scale(word_scale, word_scale)
+            if self._progress_ms >= word.start_ms and self._progress_ms < word.end_ms:
+                text_path = QPainterPath()
+                text_path.addText(QPointF(-ww * 0.5, baseline_y), font, word.text)
+                stroker = QPainterPathStroker()
+                stroker.setWidth(max(3.5, font.pointSizeF() * 0.14))
+                painter.fillPath(
+                    stroker.createStroke(text_path),
+                    QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), 68),
+                )
+                painter.fillPath(text_path, col)
+            else:
+                painter.setPen(col)
+                painter.drawText(QPointF(-ww * 0.5, baseline_y), word.text)
+            painter.restore()
+            cursor_x += ww + space_w
+
+        painter.restore()
+
+    def _render_karaoke_flow_mode(self, painter: QPainter) -> None:
+        w, h = self.width(), self.height()
+        bg_alpha = int(255 * (self._settings.background_opacity / 100.0))
+        painter.fillRect(self.rect(), QColor(6, 9, 18, bg_alpha))
+
+        c1 = self._c_primary
+        ambient = QRadialGradient(QPointF(w * 0.5, h * 0.48), max(w, h) * 0.56)
+        ambient.setColorAt(0.0, QColor(c1.red(), c1.green(), c1.blue(), int(34 * bg_alpha / 255)))
+        ambient.setColorAt(1.0, QColor(6, 9, 18, 0))
+        painter.fillRect(self.rect(), ambient)
+
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+
+        lines_source = self._all_lines if self._all_lines else ([self._line] if self._line else [])
+        if not lines_source:
+            if self._is_instrumental:
+                self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
             return
 
-        span = max(self._line.end_ms - self._line.start_ms, 400)
-        frac = max(0.0, min(1.0, (self._progress_ms - self._line.start_ms) / span))
+        active_idx = self._active_line_index(lines_source)
+        active_line = lines_source[active_idx]
 
-        if frac < 0.78:
-            rise_t = min(1.0, frac / 0.56)
-            rise_ease = 1.0 - (1.0 - rise_t) ** 3
-            y_pos = h * (0.79 - 0.31 * rise_ease)
-            scale = 0.62 + 0.44 * rise_ease
-            alpha = min(1.0, frac / 0.14) if frac < 0.14 else 1.0
-        else:
-            exit_t = (frac - 0.78) / 0.22
-            exit_ease = exit_t * exit_t
-            y_pos = h * (0.48 - 0.11 * exit_ease)
-            scale = 1.06 - 0.30 * exit_ease
-            alpha = 1.0 - 0.65 * exit_ease
+        mult = self._font_scale_multiplier()
+        row_spacing = max(56.0, h * 0.105 * mult)
+        elapsed_ms = max(0, self._progress_ms - active_line.start_ms)
+        scroll_t = min(1.0, elapsed_ms / 260.0)
+        scroll_ease = 1.0 - (1.0 - scroll_t) ** 3
+        scroll_offset_y = row_spacing * 0.45 * (1.0 - scroll_ease) if active_idx > 0 else 0.0
 
-        self._draw_kinetic_line(
-            painter,
-            self._line,
-            QPointF(w * 0.5, y_pos),
-            global_scale=scale,
-            global_alpha=alpha,
-            progressive=True,
+        center_y = h * 0.48 + scroll_offset_y
+        max_w = w * 0.78
+
+        start_idx = max(0, active_idx - 2)
+        end_idx = min(len(lines_source) - 1, active_idx + 2)
+
+        for idx in range(start_idx, end_idx + 1):
+            rel = idx - active_idx
+            y_pos = center_y + rel * row_spacing
+            ln = lines_source[idx]
+            if rel == 0:
+                self._draw_karaoke_active_line(painter, ln, w * 0.5, y_pos, max_w)
+                continue
+
+            is_near = abs(rel) == 1
+            font = self._karaoke_near_font if is_near else self._karaoke_far_font
+            alpha = (118 if is_near else 56) if rel < 0 else (148 if is_near else 74)
+            painter.save()
+            painter.setFont(font)
+            fm = painter.fontMetrics()
+            elided = fm.elidedText(ln.text, Qt.ElideRight, int(max_w))
+            col = QColor(self._c_line.red(), self._c_line.green(), self._c_line.blue(), alpha)
+            painter.setPen(col)
+            painter.drawText(
+                QRectF((w - max_w) * 0.5, y_pos - row_spacing * 0.45, max_w, row_spacing * 0.9),
+                Qt.AlignCenter,
+                elided,
+            )
+            painter.restore()
+
+    # ------------------------------------------------------------------
+    # Mode 5: Minimal Subtitles (bottom-anchored frosted glass capsule)
+    # ------------------------------------------------------------------
+
+    def _render_minimal_subtitles_mode(self, painter: QPainter) -> None:
+        w, h = self.width(), self.height()
+        # Keep the center of the screen completely clear; only draw perimeter Beat Glow.
+        self._beat_glow.draw(painter, w, h, self._line, self._progress_ms, self._effective_settings())
+
+        if not self._line or not self._line.words:
+            if self._is_instrumental and not self._all_lines:
+                self._draw_instrumental_badge(painter, w, h, center_y=h * 0.86)
+            return
+
+        next_text = ""
+        if self._all_lines:
+            active_idx = self._active_line_index(self._all_lines)
+            if 0 <= active_idx + 1 < len(self._all_lines):
+                next_text = self._all_lines[active_idx + 1].text
+
+        main_font = self._minimal_main_font
+        sub_font = self._minimal_sub_font
+        fm_main = QFontMetricsF(main_font)
+        fm_sub = QFontMetricsF(sub_font)
+
+        max_capsule_w = max(240.0, w * 0.78)
+        pad_x = 28.0
+        pad_y = 14.0
+        max_text_w = max_capsule_w - pad_x * 2.0
+
+        main_text = fm_main.elidedText(self._line.text, Qt.ElideRight, int(max_text_w))
+        main_w = fm_main.horizontalAdvance(main_text)
+
+        sub_text = fm_sub.elidedText(next_text, Qt.ElideRight, int(max_text_w)) if next_text else ""
+        sub_w = fm_sub.horizontalAdvance(sub_text) if sub_text else 0.0
+
+        capsule_w = min(max_capsule_w, max(main_w, sub_w) + pad_x * 2.0)
+        main_h = fm_main.height()
+        sub_h = (fm_sub.height() + 4.0) if sub_text else 0.0
+        capsule_h = pad_y * 2.0 + main_h + sub_h
+
+        center_y = h * 0.86
+        capsule_rect = QRectF(
+            (w - capsule_w) * 0.5,
+            max(16.0, min(h - capsule_h - 16.0, center_y - capsule_h * 0.5)),
+            capsule_w,
+            capsule_h,
         )
 
+        bg_alpha = int(222 * (self._settings.background_opacity / 100.0))
+        capsule_path = QPainterPath()
+        capsule_path.addRoundedRect(capsule_rect, 18.0, 18.0)
+
+        painter.save()
+        painter.fillPath(capsule_path, QColor(12, 15, 25, bg_alpha))
+        painter.setPen(QPen(QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), 88), 1.0))
+        painter.drawPath(capsule_path)
+
+        painter.setFont(main_font)
+        painter.setPen(self._hero_white)
+        painter.drawText(
+            QRectF(capsule_rect.left() + pad_x, capsule_rect.top() + pad_y, capsule_w - pad_x * 2.0, main_h),
+            Qt.AlignCenter,
+            main_text,
+        )
+
+        if sub_text:
+            painter.setFont(sub_font)
+            painter.setPen(QColor(self._c_line.red(), self._c_line.green(), self._c_line.blue(), 175))
+            painter.drawText(
+                QRectF(
+                    capsule_rect.left() + pad_x,
+                    capsule_rect.top() + pad_y + main_h + 2.0,
+                    capsule_w - pad_x * 2.0,
+                    fm_sub.height(),
+                ),
+                Qt.AlignCenter,
+                sub_text,
+            )
+        painter.restore()
+
     def paintEvent(self, _event) -> None:
+        if self._idle_fade <= 0.005:
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        if self._idle_fade < 0.999:
+            painter.setOpacity(self._idle_fade)
         renderer = self._renderers.get(
             self._settings.animation_id, self._render_constellation_mode
         )
