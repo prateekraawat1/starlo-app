@@ -62,7 +62,9 @@ Open the **Customize** tab (or click **Settings** in the floating top-right pill
 ## Packaging as a Standalone Windows `.exe`
 
 ```powershell
-pyinstaller --onefile --windowed --name "Verse" main.py
+python -m pip install -r requirements.txt
+python -m pip install "pyinstaller>=6.0"
+python -m PyInstaller --noconfirm --clean Verse.spec
 ```
 
 ### Publishing a release (maintainers)

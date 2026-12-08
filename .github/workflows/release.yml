@@ -1,0 +1,78 @@
+name: Build and publish Windows release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest "pyinstaller>=6.0"
+
+      - name: Run tests
+        run: python -m pytest tests/ -v
+
+      - name: Build executable
+        run: python -m PyInstaller --noconfirm --clean Verse.spec
+
+      - name: Create checksum
+        shell: pwsh
+        run: |
+          $exe = "dist\Verse.exe"
+          if (!(Test-Path $exe)) {
+            throw "PyInstaller did not create $exe"
+          }
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Verse.exe" | Set-Content -Path "dist\Verse.exe.sha256" -Encoding ascii
+
+      - name: Upload release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: verse-windows-release
+          path: |
+            dist/Verse.exe
+            dist/Verse.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build files
+        uses: actions/download-artifact@v4
+        with:
+          name: verse-windows-release
+          path: release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/Verse.exe \
+            release-assets/Verse.exe.sha256 \
+            --title "Verse $GITHUB_REF_NAME" \
+            --generate-notes
