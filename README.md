@@ -92,3 +92,7 @@ git push origin v1.0.1
 ```
 
 The workflow runs the test suite, builds `Verse.exe` on Windows using `Verse.spec`, and publishes the executable and its SHA-256 checksum to a GitHub Release with generated release notes.
+
+To retry a failed publish or attach missing assets to an existing release, run
+**Build and publish Windows release** from the Actions tab and provide the
+existing version tag. Existing assets with the same names are replaced.
