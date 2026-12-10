@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
@@ -17,6 +17,7 @@ from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
 from constellation.ui.beat_glow import BeatGlowRenderer
 from constellation.ui.beat_visualizer import BeatVisualizerRenderer
+from constellation.ui.control_center import PlaybackControlCenter
 from constellation.ui.palette import extract_album_palette
 from constellation.ui.themes import (
     THEME_PRESETS,
@@ -293,42 +294,49 @@ class TestConstellationOverlayRendering:
         pill.set_target_screen(0)
         pill.close()
 
-    def test_control_pill_music_controls_are_hidden_only_for_constellation(self, qapp):
+    def test_playback_center_is_boxed_bottom_docked_and_style_aware(self, qapp):
         actions = []
-        pill = OverlayControlPill(
-            on_exit=lambda: None,
-            on_animation_selected=lambda _id: None,
+        center = PlaybackControlCenter(
             on_playback_action=actions.append,
             current_animation_id="kinetic_stack",
         )
+        screen = QApplication.primaryScreen().availableGeometry()
+        assert center.geometry().center().x() == screen.center().x()
+        assert screen.bottom() - center.geometry().bottom() == 24
 
-        assert not pill._previous_btn.isHidden()
-        assert not pill._toggle_playback_btn.isHidden()
-        assert not pill._next_btn.isHidden()
-        assert not pill._toggle_playback_btn.isEnabled()
+        assert not center._previous_btn.isHidden()
+        assert not center._toggle_playback_btn.isHidden()
+        assert not center._next_btn.isHidden()
+        assert not center._toggle_playback_btn.isEnabled()
 
-        pill.set_playback_state(True)
-        assert pill._toggle_playback_btn.text() == "Pause"
-        assert pill._toggle_playback_btn.isEnabled()
-        pill._previous_btn.click()
-        pill._toggle_playback_btn.click()
-        pill._next_btn.click()
+        center.set_playback_info("Starlight", "Mira", True)
+        assert center._track_label.text() == "Starlight"
+        assert center._artist_label.text() == "Mira"
+        assert center._toggle_playback_btn.accessibleName() == "Pause playback"
+        assert center._toggle_playback_btn.isEnabled()
+        center._previous_btn.click()
+        center._toggle_playback_btn.click()
+        center._next_btn.click()
         assert actions == ["previous", "pause", "next"]
 
-        pill.set_playback_state(False)
-        assert pill._toggle_playback_btn.text() == "Play"
-        pill._toggle_playback_btn.click()
+        center.set_playback_info("Starlight", "Mira", False)
+        assert center._toggle_playback_btn.accessibleName() == "Resume playback"
+        center._toggle_playback_btn.click()
         assert actions[-1] == "resume"
 
         for animation_id in ("album_kinetic", "karaoke_flow", "minimal_subtitles"):
-            pill.set_current_animation(animation_id)
-            assert not pill._previous_btn.isHidden()
+            center.set_current_animation(animation_id)
+            assert not center._previous_btn.isHidden()
 
-        pill.set_current_animation("constellation")
-        assert pill._previous_btn.isHidden()
-        assert pill._toggle_playback_btn.isHidden()
-        assert pill._next_btn.isHidden()
-        pill.close()
+        center.set_current_animation("constellation")
+        assert center._previous_btn.isHidden()
+        assert center._toggle_playback_btn.isHidden()
+        assert center._next_btn.isHidden()
+        destroyed = []
+        center.destroyed.connect(lambda: destroyed.append(True))
+        center.close()
+        QCoreApplication.sendPostedEvents(center, QEvent.DeferredDelete)
+        assert destroyed
 
     @pytest.mark.parametrize("anim_id", ["karaoke_flow", "minimal_subtitles"])
     def test_mini_preview_renders_new_modes_offscreen(self, qapp, anim_id: str):

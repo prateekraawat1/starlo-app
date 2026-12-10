@@ -28,6 +28,7 @@ from constellation.services.spotify_service import (
     PlaybackSyncWorker,
     SpotifyClient,
 )
+from constellation.ui.control_center import PlaybackControlCenter
 from constellation.ui.control_pill import OverlayControlPill
 from constellation.ui.launcher_window import LauncherWindow
 from constellation.ui.overlay_window import ConstellationOverlay
@@ -84,6 +85,7 @@ class AppController(QObject):
 
         self._overlay: Optional[ConstellationOverlay] = None
         self._control_pill: Optional[OverlayControlPill] = None
+        self._playback_center: Optional[PlaybackControlCenter] = None
 
         self._tick_timer = QTimer(self)
         self._tick_timer.setTimerType(Qt.PreciseTimer)
@@ -152,6 +154,8 @@ class AppController(QObject):
             self._overlay.set_target_screen(self._settings.target_screen_index)
         if self._control_pill is not None:
             self._control_pill.set_target_screen(self._settings.target_screen_index)
+        if self._playback_center is not None:
+            self._playback_center.set_target_screen(self._settings.target_screen_index)
 
     def _sync_tray_label(self) -> None:
         if hasattr(self, "_tray_overlay_action"):
@@ -269,12 +273,13 @@ class AppController(QObject):
         if self._control_pill is not None:
             self._control_pill.set_current_animation(settings.animation_id)
             self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
-            self._control_pill.set_playback_state(
-                self._playback_state.is_playing if self._playback_state is not None else None
-            )
             self._control_pill.set_target_screen(settings.target_screen_index)
             if self._control_pill.isVisible():
                 self._control_pill.raise_()
+        if self._playback_center is not None:
+            self._playback_center.set_current_animation(settings.animation_id)
+            self._playback_center.set_target_screen(settings.target_screen_index)
+            self._sync_playback_center_visibility()
 
     def launch_overlay(
         self, creds: SpotifyCredentials, settings: AppearanceSettings
@@ -321,17 +326,28 @@ class AppController(QObject):
                 current_animation_id=settings.animation_id,
                 on_beat_visualizer_selected=self._on_quick_beat_visualizer_selected,
                 current_beat_visualizer_mode=settings.beat_visualizer_mode,
-                on_playback_action=self._on_playback_action,
             )
         else:
             self._control_pill.set_current_animation(settings.animation_id)
             self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
-        self._control_pill.set_playback_state(
-            self._playback_state.is_playing if self._playback_state is not None else None
-        )
         self._control_pill.set_target_screen(settings.target_screen_index)
         self._control_pill.show()
         self._control_pill.raise_()
+
+        if self._playback_center is None:
+            self._playback_center = PlaybackControlCenter(
+                on_playback_action=self._on_playback_action,
+                current_animation_id=settings.animation_id,
+            )
+        self._playback_center.set_current_animation(settings.animation_id)
+        self._playback_center.set_target_screen(settings.target_screen_index)
+        self._playback_center.set_playback_info(
+            self._playback_state.track_name if self._playback_state is not None else None,
+            self._playback_state.artist_name if self._playback_state is not None else None,
+            self._playback_state.is_playing if self._playback_state is not None else None,
+        )
+        self._playback_center.set_album_art(self._album_art)
+        self._sync_playback_center_visibility()
         self._launcher.set_overlay_running(True)
 
         self._start_polling()
@@ -349,6 +365,8 @@ class AppController(QObject):
         self._last_tick_mono = None
         if self._control_pill is not None:
             self._control_pill.hide()
+        if self._playback_center is not None:
+            self._playback_center.hide()
         if self._overlay is not None:
             self._overlay.hide()
         self._launcher.set_overlay_running(False)
@@ -387,6 +405,20 @@ class AppController(QObject):
                     )
                 )
 
+    def _sync_playback_center_visibility(self) -> None:
+        if self._playback_center is None:
+            return
+        should_show = (
+            self._overlay is not None
+            and self._overlay.isVisible()
+            and self._settings.animation_id != "constellation"
+        )
+        if should_show:
+            self._playback_center.show()
+            self._playback_center.raise_()
+        else:
+            self._playback_center.hide()
+
     def _on_worker_status_changed(self, text: str) -> None:
         if self._playback_state is None:
             self._launcher.set_now_playing_status(text)
@@ -396,10 +428,14 @@ class AppController(QObject):
     def _on_playback_updated(self, state: Optional[PlaybackState]) -> None:
         self._playback_state = state
         self._last_render_key = None
-        if self._control_pill is not None:
-            self._control_pill.set_playback_state(
-                state.is_playing if state is not None else None
+        if self._playback_center is not None:
+            self._playback_center.set_playback_info(
+                state.track_name if state is not None else None,
+                state.artist_name if state is not None else None,
+                state.is_playing if state is not None else None,
             )
+            if state is None or state.track_id != self._last_track_id:
+                self._playback_center.set_album_art(None)
         if state is None:
             self._paused_since = None
             self._smooth_progress_ms = None
@@ -459,17 +495,17 @@ class AppController(QObject):
         worker.finished.connect(
             lambda w=worker: self._on_playback_command_thread_finished(w)
         )
-        if self._control_pill is not None:
-            self._control_pill.set_playback_controls_busy(True)
+        if self._playback_center is not None:
+            self._playback_center.set_playback_controls_busy(True)
         worker.start()
 
     def _on_playback_command_finished(
         self, _action: str, succeeded: bool, message: str
     ) -> None:
-        if self._control_pill is not None:
-            self._control_pill.set_playback_controls_busy(False)
+        if self._playback_center is not None:
+            self._playback_center.set_playback_controls_busy(False)
             if not succeeded:
-                self._control_pill.show_playback_error(message)
+                self._playback_center.show_playback_error(message)
 
     def _on_playback_command_thread_finished(
         self, worker: PlaybackCommandWorker
@@ -509,6 +545,8 @@ class AppController(QObject):
         if self._overlay is not None:
             self._overlay.set_album_art(image)
             self._sync_overlay_album_palette()
+        if self._playback_center is not None:
+            self._playback_center.set_album_art(image)
 
     def _on_poll_error(self, message: str) -> None:
         self._launcher.set_now_playing_status(f"Sync paused: {message}")
@@ -560,6 +598,8 @@ class AppController(QObject):
         self._launcher.shutdown_workers()
         if self._control_pill is not None:
             self._control_pill.close()
+        if self._playback_center is not None:
+            self._playback_center.close()
         if self._overlay is not None:
             self._overlay.close()
         if self._tray is not None:

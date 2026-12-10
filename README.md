@@ -69,7 +69,7 @@ Only download `Starlo.exe` from the project's GitHub Releases page and verify it
 
 ## Customization
 
-While a non-Constellation lyric style is active, use the floating top-right pill to go to the previous or next track, or pause and resume playback. Playback controls require Spotify's playback-control permission; use **Reset Sign-In** to grant it if needed.
+While a non-Constellation lyric style is active, use the boxed music control center at the bottom of the screen to go to the previous or next track, or pause and resume playback. Playback controls require Spotify's playback-control permission; use **Reset Sign-In** to grant it if needed.
 
 Open the **Customize** tab (or click **Settings** in the floating top-right pill while the overlay is running) to customize:
 - **Lyric Animation** (`Constellation Stars`, `Kinetic Stack`, `Album Art Float`)
