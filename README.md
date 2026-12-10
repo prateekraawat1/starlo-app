@@ -2,8 +2,9 @@
 
 A Windows desktop app and translucent click-through overlay that renders the
 currently playing Spotify track's lyrics as animated star constellations,
-kinetic stacked typography, or floating album-art lyrics with a corner-roaming
-Beat Glow border around your screen.
+kinetic stacked typography with occasional lyric-matched emoji accents, or
+floating album-art lyrics with a corner-roaming Beat Glow border around your
+screen.
 
 ## Animation Modes
 
