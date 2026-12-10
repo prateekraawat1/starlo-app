@@ -1,11 +1,10 @@
 """
-Persistent per-user AppData configuration store.
+Persistent per-user configuration and Spotify cache storage.
 
 Stores credentials (`credentials.json`), customization (`settings.json`), and
-OAuth tokens (`.spotify_cache`) in `%APPDATA%\\Starlo` cleanly
-outside the source tree, automatically migrating any legacy local `config.json`,
-`.spotify_cache`, `%APPDATA%\\Verse`, `%APPDATA%\\ConstellationLyrics`,
-or `%APPDATA%\\Verci` data once on first run.
+OAuth tokens (`.spotify_cache`) under the platform app-data directory (`Starlo`),
+automatically migrating any legacy local `config.json`, `.spotify_cache`, or
+prior `Verse` / `ConstellationLyrics` / `Verci` directories once on first run.
 """
 from __future__ import annotations
 
@@ -16,7 +15,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from constellation.config.dpapi import protect_secret, unprotect_secret
+from constellation.config.dpapi import (
+    forget_secret,
+    is_protected_secret,
+    protect_secret,
+    unprotect_secret,
+)
 from constellation.config.models import (
     AppearanceSettings,
     CustomThemePreset,
@@ -34,8 +38,14 @@ def _legacy_workspace_dir() -> Path:
 
 
 def user_data_dir() -> Path:
-    appdata = os.environ.get("APPDATA")
-    base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Starlo"
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "Starlo"
+    config_home = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(config_home) if config_home else Path.home() / ".config"
     return base / "Starlo"
 
 
@@ -146,7 +156,15 @@ class ConfigStore:
     def load_credentials(self) -> SpotifyCredentials:
         data = _read_json(self.credentials_path)
         creds = SpotifyCredentials.from_dict(data)
-        creds.client_secret = unprotect_secret(creds.client_secret)
+        stored_secret = creds.client_secret
+        creds.client_secret = unprotect_secret(stored_secret)
+        if (
+            sys.platform == "darwin"
+            and creds.remember_credentials
+            and creds.client_secret
+            and not is_protected_secret(stored_secret)
+        ):
+            self.save_credentials(creds)
         return creds
 
     def save_credentials(self, creds: SpotifyCredentials) -> None:
@@ -156,6 +174,7 @@ class ConfigStore:
             payload["client_secret"] = protect_secret(payload["client_secret"])
             _write_json(self.credentials_path, payload)
         else:
+            forget_secret()
             self.credentials_path.unlink(missing_ok=True)
             self.clear_cache()
 

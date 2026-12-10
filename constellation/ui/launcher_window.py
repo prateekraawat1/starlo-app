@@ -3,11 +3,12 @@ Apple / macOS-inspired materialistic greeting, Spotify setup, and customization 
 """
 from __future__ import annotations
 
+import sys
 from datetime import datetime
 from typing import Dict, List, Optional
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QPoint, QSize, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -298,9 +299,13 @@ class LauncherWindow(QWidget):
         now_playing_row.addWidget(self.now_playing_label)
         footer_box.addLayout(now_playing_row)
 
-        self.hotkey_hint_label = QLabel(
-            "Hotkeys: Ctrl+Shift+V toggle overlay · Ctrl+Shift+M cycle style"
-        )
+        if sys.platform == "win32":
+            hotkey_hint = "Hotkeys: Ctrl+Shift+V toggle overlay · Ctrl+Shift+M cycle style"
+        elif sys.platform == "darwin":
+            hotkey_hint = "Global hotkeys are not currently available on macOS."
+        else:
+            hotkey_hint = "Global hotkeys are only supported on Windows."
+        self.hotkey_hint_label = QLabel(hotkey_hint)
         self.hotkey_hint_label.setObjectName("HotkeyHint")
         self.hotkey_hint_label.setAlignment(Qt.AlignCenter)
         footer_box.addWidget(self.hotkey_hint_label)
@@ -420,12 +425,23 @@ class LauncherWindow(QWidget):
         form.addLayout(uri_row)
 
         opts = QHBoxLayout()
-        self.remember_checkbox = QCheckBox("Remember credentials on this PC")
+        self.remember_checkbox = QCheckBox("Remember credentials on this device")
         self.remember_checkbox.setObjectName("GlassCheck")
-        self.remember_checkbox.setToolTip(
-            "Encrypts and saves your Spotify credentials in your Windows user profile"
-        )
-        self.remember_checkbox.setChecked(True)
+        if sys.platform == "darwin":
+            self.remember_checkbox.setText("Remember credentials in Keychain")
+            self.remember_checkbox.setToolTip(
+                "Stores your Spotify Client Secret in the macOS login Keychain."
+            )
+        elif sys.platform == "win32":
+            self.remember_checkbox.setToolTip(
+                "Encrypts and saves your Spotify credentials in your Windows user profile."
+            )
+        else:
+            self.remember_checkbox.setEnabled(False)
+            self.remember_checkbox.setToolTip(
+                "Secure credential storage is only available on Windows and macOS."
+            )
+        self.remember_checkbox.setChecked(sys.platform in {"win32", "darwin"})
         opts.addWidget(self.remember_checkbox)
         opts.addStretch()
 
@@ -757,7 +773,8 @@ class LauncherWindow(QWidget):
         self.client_id_input.setText(creds.client_id)
         self.client_secret_input.setText(creds.client_secret)
         self.redirect_uri_input.setText(creds.redirect_uri or DEFAULT_REDIRECT_URI)
-        self.remember_checkbox.setChecked(creds.remember_credentials)
+        can_remember = sys.platform in {"win32", "darwin"}
+        self.remember_checkbox.setChecked(creds.remember_credentials and can_remember)
 
         greeting = _time_greeting()
         if creds.is_complete:

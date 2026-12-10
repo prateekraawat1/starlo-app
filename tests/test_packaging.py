@@ -1,7 +1,6 @@
 """Tests for Windows packaging metadata, icon asset, and SignPath release workflow."""
 from __future__ import annotations
 
-import re
 import struct
 from pathlib import Path
 
@@ -76,7 +75,7 @@ class TestWindowsPackaging:
         checksum_pos = workflow.index("Create checksum")
         assert sign_pos < verify_pos < checksum_pos
 
-        # Ensure publish only triggers on version tags even when workflow_dispatch exists.
-        assert re.search(
-            r"publish:\s*\n\s*if:\s*startsWith\(github\.ref,\s*'refs/tags/v'\)", workflow
-        )
+        # Ensure release job guards tag ownership, tag format, and main ancestry.
+        assert "Check tag publisher" in workflow
+        assert "Validate release tag" in workflow
+        assert "Verify tag points to main" in workflow

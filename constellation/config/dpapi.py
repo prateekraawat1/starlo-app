@@ -5,8 +5,26 @@ import base64
 import ctypes
 import ctypes.wintypes
 import sys
+from typing import Any
 
 _DPAPI_PREFIX = "dpapi:"
+_KEYRING_PREFIX = "keyring:"
+_KEYRING_SERVICE = "Starlo"
+_KEYRING_ACCOUNT = "spotify-client-secret"
+
+
+class CredentialStoreError(RuntimeError):
+    """Raised when the platform's secure credential store cannot be accessed."""
+
+
+def _keyring_module() -> Any:
+    try:
+        import keyring
+    except ImportError as exc:
+        raise CredentialStoreError(
+            "The macOS Keychain backend is missing. Reinstall Starlo's requirements."
+        ) from exc
+    return keyring
 
 
 class _DataBlob(ctypes.Structure):
@@ -21,9 +39,18 @@ def _dpapi_available() -> bool:
 
 
 def protect_secret(plaintext: str) -> str:
-    """Encrypt `plaintext` with Windows DPAPI for the current OS user when available."""
+    """Protect a credential with the current platform's secure credential store."""
     if not plaintext:
         return ""
+    if sys.platform == "darwin":
+        keyring = _keyring_module()
+        try:
+            keyring.set_password(_KEYRING_SERVICE, _KEYRING_ACCOUNT, plaintext)
+        except keyring.errors.KeyringError as exc:
+            raise CredentialStoreError(
+                "Could not save the Spotify Client Secret to the macOS Keychain."
+            ) from exc
+        return _KEYRING_PREFIX + _KEYRING_ACCOUNT
     if not _dpapi_available():
         return plaintext
 
@@ -54,9 +81,23 @@ def protect_secret(plaintext: str) -> str:
 
 
 def unprotect_secret(stored: str) -> str:
-    """Decrypt a DPAPI-protected secret, or return legacy plaintext unchanged."""
+    """Read a protected credential, or return a legacy plaintext value unchanged."""
     if not stored:
         return ""
+    if stored.startswith(_KEYRING_PREFIX):
+        if sys.platform != "darwin":
+            return ""
+        keyring = _keyring_module()
+        try:
+            return (
+                keyring.get_password(_KEYRING_SERVICE, _KEYRING_ACCOUNT)
+                or keyring.get_password("Verse", _KEYRING_ACCOUNT)
+                or ""
+            )
+        except keyring.errors.KeyringError as exc:
+            raise CredentialStoreError(
+                "Could not read the Spotify Client Secret from the macOS Keychain."
+            ) from exc
     if not stored.startswith(_DPAPI_PREFIX):
         return stored
     if not _dpapi_available():
@@ -95,3 +136,20 @@ def unprotect_secret(stored: str) -> str:
         return ""
     finally:
         kernel32.LocalFree(out_blob.pbData)
+
+
+def is_protected_secret(stored: str) -> bool:
+    return stored.startswith((_DPAPI_PREFIX, _KEYRING_PREFIX))
+
+
+def forget_secret() -> None:
+    if sys.platform != "darwin":
+        return
+    keyring = _keyring_module()
+    try:
+        if keyring.get_password(_KEYRING_SERVICE, _KEYRING_ACCOUNT) is not None:
+            keyring.delete_password(_KEYRING_SERVICE, _KEYRING_ACCOUNT)
+    except keyring.errors.KeyringError as exc:
+        raise CredentialStoreError(
+            "Could not remove the Spotify Client Secret from the macOS Keychain."
+        ) from exc

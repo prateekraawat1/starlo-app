@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from constellation.config.dpapi import CredentialStoreError
 from constellation.config.models import (
     DEFAULT_REDIRECT_URI,
     AppearanceSettings,
@@ -14,7 +16,34 @@ from constellation.config.models import (
     SpotifyCredentials,
     validate_redirect_uri,
 )
-from constellation.config.store import ConfigStore
+from constellation.config.store import ConfigStore, user_data_dir
+
+
+@pytest.fixture(autouse=True)
+def fake_keyring(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], str]:
+    keychain: dict[tuple[str, str], str] = {}
+    monkeypatch.setitem(
+        sys.modules,
+        "keyring",
+        SimpleNamespace(
+            get_password=lambda service, account: keychain.get((service, account)),
+            set_password=lambda service, account, secret: keychain.__setitem__(
+                (service, account), secret
+            ),
+            delete_password=lambda service, account: keychain.pop((service, account), None),
+        ),
+    )
+    return keychain
+
+
+def test_user_data_dir_uses_macos_application_support(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("APPDATA", raising=False)
+
+    assert user_data_dir() == tmp_path / "Library" / "Application Support" / "Starlo"
 
 
 class TestAppearanceSettings:
@@ -109,6 +138,90 @@ class TestSpotifyCredentials:
 
 
 class TestConfigStore:
+    def test_macos_saves_client_secret_in_keychain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_keyring
+    ):
+        monkeypatch.setattr(sys, "platform", "darwin")
+        store = ConfigStore(data_dir=tmp_path / "Starlo")
+
+        store.save_credentials(
+            SpotifyCredentials(
+                client_id="client_1234567890",
+                client_secret="private-client-secret",
+                remember_credentials=True,
+            )
+        )
+
+        raw = json.loads(store.credentials_path.read_text(encoding="utf-8"))
+        assert raw["client_secret"] != "private-client-secret"
+        assert raw["client_secret"].startswith("keyring:")
+        assert store.load_credentials().client_secret == "private-client-secret"
+        assert fake_keyring[("Starlo", "spotify-client-secret")] == "private-client-secret"
+
+        store.save_credentials(
+            SpotifyCredentials(
+                client_id="client_1234567890",
+                client_secret="private-client-secret",
+                remember_credentials=False,
+            )
+        )
+        assert fake_keyring == {}
+
+    def test_macos_migrates_plaintext_client_secret_to_keychain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(sys, "platform", "darwin")
+        store = ConfigStore(data_dir=tmp_path / "Starlo")
+        store.credentials_path.parent.mkdir(parents=True, exist_ok=True)
+        store.credentials_path.write_text(
+            json.dumps(
+                {
+                    "client_id": "client_1234567890",
+                    "client_secret": "legacy-client-secret",
+                    "remember_credentials": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        creds = store.load_credentials()
+
+        assert creds.client_secret == "legacy-client-secret"
+        raw = json.loads(store.credentials_path.read_text(encoding="utf-8"))
+        assert raw["client_secret"].startswith("keyring:")
+        assert "legacy-client-secret" not in store.credentials_path.read_text(encoding="utf-8")
+
+    def test_macos_keychain_failure_does_not_fall_back_to_plaintext(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(sys, "platform", "darwin")
+
+        class BackendError(Exception):
+            pass
+
+        def fail_to_save(*_args):
+            raise BackendError("keychain unavailable")
+
+        monkeypatch.setitem(
+            sys.modules,
+            "keyring",
+            SimpleNamespace(
+                set_password=fail_to_save,
+                errors=SimpleNamespace(KeyringError=BackendError),
+            ),
+        )
+        monkeypatch.setattr(
+            "constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "workspace"
+        )
+        store = ConfigStore(data_dir=tmp_path / "Starlo")
+
+        with pytest.raises(CredentialStoreError, match="Could not save the Spotify Client Secret"):
+            store.save_credentials(
+                SpotifyCredentials(client_id="cid123", client_secret="private-secret")
+            )
+
+        assert not store.credentials_path.exists()
+
     def test_save_and_load_credentials_protects_secret_on_windows(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
