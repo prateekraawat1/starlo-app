@@ -92,6 +92,12 @@ class ConstellationOverlay(QWidget):
         self._art_fade_timer = QElapsedTimer()
         self._card_art_pixmap: Optional[QPixmap] = None
         self._blurred_art_size: Tuple[int, int, float] = (0, 0, 1.0)
+        self._vignette_pixmap: Optional[QPixmap] = None
+        self._vignette_key: Tuple[int, int, int] = (0, 0, -1)
+        self._ambient_timer = QElapsedTimer()
+        self._ambient_timer.start()
+        self._prev_line_fade_timer = QElapsedTimer()
+        self._prev_line_exit_pose: Tuple[float, float, float] = (0.48, 1.04, 1.0)
 
         self._track_name: str = ""
         self._artist_name: str = ""
@@ -276,7 +282,7 @@ class ConstellationOverlay(QWidget):
         self._blurred_art_pixmap = None
         self._blurred_art_size = (0, 0, 1.0)
         if self._raw_album_art is not None:
-            thumb = self._raw_album_art.scaled(96, 96, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            thumb = self._raw_album_art.scaled(192, 192, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             self._card_art_pixmap = QPixmap.fromImage(thumb)
         else:
             self._card_art_pixmap = None
@@ -288,6 +294,8 @@ class ConstellationOverlay(QWidget):
                 self._prev_line = self._line
                 self._prev_points = list(self._points)
                 self._prev_line_fade_start_ms = progress_ms
+                self._prev_line_exit_pose = self._album_line_pose(self._line, self._progress_ms)
+                self._prev_line_fade_timer.restart()
             self._beat_glow.reset_line_seed(line)
             self._points = (
                 self._word_positions(line.words, self.width(), self.height())
@@ -321,6 +329,7 @@ class ConstellationOverlay(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._blurred_art_pixmap = None
+        self._vignette_pixmap = None
         self._bg_stars_pixmap = None
         self._karaoke_wrap_cache.clear()
         if self._line:
@@ -756,7 +765,7 @@ class ConstellationOverlay(QWidget):
         progressive: bool = True,
     ) -> None:
         """Draw stacked bold kinetic typography with tilted pills & inline word badges."""
-        if not line.words or global_alpha <= 0.01:
+        if not line.words or global_alpha <= 0.01 or global_scale <= 0.01:
             return
 
         rows = self._group_words_into_rows(line.words)
@@ -771,7 +780,9 @@ class ConstellationOverlay(QWidget):
             if any(w.start_ms <= self._progress_ms for w in row):
                 active_row_idx = r_idx
 
-        font_mult = self._font_scale_multiplier() * global_scale
+        # Keep base font point sizes invariant across global_scale so animations scale
+        # sub-pixel smoothly via painter transforms and hit _text_path_cache every frame.
+        font_mult = self._font_scale_multiplier()
         base_unit = min(self.width(), self.height()) * 0.072 * font_mult
 
         row_specs: List[
@@ -856,9 +867,12 @@ class ConstellationOverlay(QWidget):
         if not row_specs:
             return
 
-        y_cursor = center_pos.y() - total_height * 0.5
+        y_cursor = -total_height * 0.5
         painter.save()
         painter.setOpacity(painter.opacity() * max(0.0, min(1.0, global_alpha)))
+        painter.translate(center_pos)
+        if abs(global_scale - 1.0) > 1e-4:
+            painter.scale(global_scale, global_scale)
 
         for (
             row_text,
@@ -881,7 +895,7 @@ class ConstellationOverlay(QWidget):
             icon_gap = pt_size * 0.28 if has_badge else 0.0
             total_row_w = text_w + (icon_gap + icon_size if has_badge else 0.0)
 
-            row_center = QPointF(center_pos.x(), y_cursor + row_h * 0.5)
+            row_center = QPointF(0.0, y_cursor + row_h * 0.5)
             y_cursor += row_h
 
             painter.save()
@@ -996,12 +1010,12 @@ class ConstellationOverlay(QWidget):
         if self._blurred_art_pixmap is not None and self._blurred_art_size == cache_key:
             return self._blurred_art_pixmap
 
-        phys_w = max(1, min(int(round(w * dpr)), 1280))
+        phys_w = max(1, min(int(round(w * dpr)), 2560))
         phys_h = max(1, int(round(phys_w * h / w)))
 
-        work_w = min(phys_w, 960)
+        work_w = min(phys_w, 1920)
         work_h = max(1, int(round(work_w * h / w)))
-        blur_radius = max(16.0, work_w * 0.022)
+        blur_radius = max(14.0, work_w * 0.0135)
         pad = int(math.ceil(blur_radius * 1.5))
 
         # Cover-crop into a padded canvas so Gaussian blur never bleeds dark transparent borders.
@@ -1022,9 +1036,10 @@ class ConstellationOverlay(QWidget):
         item.setGraphicsEffect(blur)
         scene.addItem(item)
 
-        final_img = QImage(phys_w, phys_h, QImage.Format_ARGB32_Premultiplied)
+        final_img = QImage(phys_w, phys_h, QImage.Format_RGB32)
         final_img.fill(Qt.black)
         blur_painter = QPainter(final_img)
+        blur_painter.setRenderHint(QPainter.Antialiasing, True)
         blur_painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
         scene.render(
             blur_painter,
@@ -1036,6 +1051,51 @@ class ConstellationOverlay(QWidget):
         self._blurred_art_pixmap = QPixmap.fromImage(final_img)
         self._blurred_art_size = cache_key
         return self._blurred_art_pixmap
+
+    def _ensure_vignette_pixmap(self, w: int, h: int, bg_opacity: float) -> QPixmap:
+        alpha_key = int(round(bg_opacity * 100))
+        key = (w, h, alpha_key)
+        if self._vignette_pixmap is not None and self._vignette_key == key:
+            return self._vignette_pixmap
+        pix = QPixmap(w, h)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.fillRect(pix.rect(), QColor(8, 10, 16, int(68 * bg_opacity)))
+        vignette = QRadialGradient(QPointF(w * 0.5, h * 0.5), max(w, h) * 0.68)
+        vignette.setColorAt(0.35, QColor(0, 0, 0, 0))
+        vignette.setColorAt(1.0, QColor(4, 5, 10, int(145 * bg_opacity)))
+        p.fillRect(pix.rect(), vignette)
+        p.end()
+        self._vignette_pixmap = pix
+        self._vignette_key = key
+        return pix
+
+    def _ambient_zoom(self, base: float, amplitude: float, speed: float) -> float:
+        t_sec = self._ambient_timer.elapsed() / 1000.0
+        return base - amplitude * math.cos(t_sec * speed)
+
+    @staticmethod
+    def _album_line_pose(line: Line, progress_ms: int) -> Tuple[float, float, float]:
+        """Return `(y_ratio, scale, alpha)` for an active line in Album Art Float mode."""
+        span = max(line.end_ms - line.start_ms, 400)
+        frac = max(0.0, min(1.0, (progress_ms - line.start_ms) / span))
+        if frac < 0.78:
+            rise_t = min(1.0, frac / 0.52)
+            rise_ease = 1.0 - (1.0 - rise_t) ** 3
+            y_ratio = 0.78 - 0.30 * rise_ease
+            scale = 0.66 + 0.38 * rise_ease
+            if frac < 0.14:
+                in_t = frac / 0.14
+                alpha = in_t * in_t * (3.0 - 2.0 * in_t)
+            else:
+                alpha = 1.0
+        else:
+            exit_t = (frac - 0.78) / 0.22
+            exit_ease = exit_t * exit_t * (3.0 - 2.0 * exit_t)
+            y_ratio = 0.48 - 0.06 * exit_ease
+            scale = 1.04 - 0.12 * exit_ease
+            alpha = 1.0 - 0.32 * exit_ease
+        return y_ratio, scale, alpha
 
     def _draw_blurred_backdrop_pixmap(
         self, painter: QPainter, w: int, h: int, pix: QPixmap, breathe: float, opacity: float
@@ -1169,23 +1229,30 @@ class ConstellationOverlay(QWidget):
 
         painter.fillRect(self.rect(), QColor(8, 10, 16, int(255 * bg_opacity)))
 
-        t_sec = self._progress_ms / 1000.0
-        breathe = 1.04 + 0.035 * math.sin(t_sec * 0.45)
+        breathe = self._ambient_zoom(1.095, 0.08, 0.42)
         art_pix = self._ensure_blurred_album_art(w, h)
         fading = (
             self._prev_blurred_art_pixmap is not None
             and self._art_fade_timer.isValid()
-            and self._art_fade_timer.elapsed() < 500
+            and self._art_fade_timer.elapsed() < 650
         )
 
         if fading and self._prev_blurred_art_pixmap is not None:
-            fade_t = max(0.0, min(1.0, self._art_fade_timer.elapsed() / 500.0))
-            self._draw_blurred_backdrop_pixmap(
-                painter, w, h, self._prev_blurred_art_pixmap, breathe, bg_opacity * (1.0 - fade_t)
-            )
+            raw_t = max(0.0, min(1.0, self._art_fade_timer.elapsed() / 650.0))
+            fade_t = raw_t * raw_t * (3.0 - 2.0 * raw_t)
             if art_pix is not None:
+                prev_opacity = min(
+                    1.0, bg_opacity * (1.0 - fade_t) / max(1e-3, 1.0 - bg_opacity * fade_t)
+                )
+                self._draw_blurred_backdrop_pixmap(
+                    painter, w, h, self._prev_blurred_art_pixmap, breathe, prev_opacity
+                )
                 self._draw_blurred_backdrop_pixmap(
                     painter, w, h, art_pix, breathe, bg_opacity * fade_t
+                )
+            else:
+                self._draw_blurred_backdrop_pixmap(
+                    painter, w, h, self._prev_blurred_art_pixmap, breathe, bg_opacity * (1.0 - fade_t)
                 )
         elif art_pix is not None:
             self._prev_blurred_art_pixmap = None
@@ -1200,23 +1267,24 @@ class ConstellationOverlay(QWidget):
             fallback.setColorAt(1.0, QColor(8, 10, 16, int(245 * bg_opacity)))
             painter.fillRect(self.rect(), fallback)
 
-        # Dark moody scrim + vignette so floating typography stays crisp over bright album covers.
-        painter.fillRect(self.rect(), QColor(8, 10, 16, int(92 * bg_opacity)))
-        vignette = QRadialGradient(QPointF(w * 0.5, h * 0.5), max(w, h) * 0.68)
-        vignette.setColorAt(0.35, QColor(0, 0, 0, 0))
-        vignette.setColorAt(1.0, QColor(4, 5, 10, int(155 * bg_opacity)))
-        painter.fillRect(self.rect(), vignette)
+        # Cached dark moody scrim + vignette so floating typography stays crisp over bright album covers.
+        painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
 
         self._draw_beat_layers(painter, w, h)
 
         if self._prev_line is not None and self._prev_line is not self._line:
-            handoff_ms = self._progress_ms - self._prev_line_fade_start_ms
-            if 0 <= handoff_ms < 320:
-                t_out = handoff_ms / 320.0
-                ease_out = t_out * t_out
-                y_out = h * (0.48 - 0.14 * ease_out)
-                scale_out = 1.04 - 0.38 * ease_out
-                alpha_out = 1.0 - ease_out
+            handoff_ms = (
+                self._prev_line_fade_timer.elapsed()
+                if self._prev_line_fade_timer.isValid()
+                else (self._progress_ms - self._prev_line_fade_start_ms)
+            )
+            if 0 <= handoff_ms < 360:
+                t_out = handoff_ms / 360.0
+                ease_out = 1.0 - (1.0 - t_out) ** 3
+                start_y_ratio, start_scale, start_alpha = self._prev_line_exit_pose
+                y_out = h * (start_y_ratio - 0.10 * ease_out)
+                scale_out = start_scale * (1.0 - 0.24 * ease_out)
+                alpha_out = start_alpha * (1.0 - ease_out)
                 self._draw_kinetic_line(
                     painter,
                     self._prev_line,
@@ -1227,26 +1295,11 @@ class ConstellationOverlay(QWidget):
                 )
 
         if self._line and self._line.words:
-            span = max(self._line.end_ms - self._line.start_ms, 400)
-            frac = max(0.0, min(1.0, (self._progress_ms - self._line.start_ms) / span))
-
-            if frac < 0.78:
-                rise_t = min(1.0, frac / 0.56)
-                rise_ease = 1.0 - (1.0 - rise_t) ** 3
-                y_pos = h * (0.79 - 0.31 * rise_ease)
-                scale = 0.62 + 0.44 * rise_ease
-                alpha = min(1.0, frac / 0.14) if frac < 0.14 else 1.0
-            else:
-                exit_t = (frac - 0.78) / 0.22
-                exit_ease = exit_t * exit_t
-                y_pos = h * (0.48 - 0.11 * exit_ease)
-                scale = 1.06 - 0.30 * exit_ease
-                alpha = 1.0 - 0.65 * exit_ease
-
+            y_ratio, scale, alpha = self._album_line_pose(self._line, self._progress_ms)
             self._draw_kinetic_line(
                 painter,
                 self._line,
-                QPointF(w * 0.5, y_pos),
+                QPointF(w * 0.5, h * y_ratio),
                 global_scale=scale,
                 global_alpha=alpha,
                 progressive=True,
@@ -1416,8 +1469,7 @@ class ConstellationOverlay(QWidget):
         # Spotify / Apple Music style blurred artwork wash when available, else dual-hue gradient.
         art_pix = self._ensure_blurred_album_art(w, h)
         if art_pix is not None:
-            t_sec = self._progress_ms / 1000.0
-            breathe = 1.04 + 0.025 * math.sin(t_sec * 0.42)
+            breathe = self._ambient_zoom(1.045, 0.035, 0.36)
             self._draw_blurred_backdrop_pixmap(painter, w, h, art_pix, breathe, bg_opacity * 0.92)
             painter.fillRect(self.rect(), QColor(8, 10, 18, int(152 * bg_opacity)))
         else:
