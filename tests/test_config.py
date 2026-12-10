@@ -113,7 +113,7 @@ class TestConfigStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Starlo")
         creds = SpotifyCredentials(
             client_id="client_1234567890",
             client_secret="super_secret_value_xyz",
@@ -136,7 +136,7 @@ class TestConfigStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Starlo")
         store.save_credentials(
             SpotifyCredentials(
                 client_id="cid123",
@@ -166,7 +166,7 @@ class TestConfigStore:
             encoding="utf-8",
         )
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: ws)
-        app_dir = tmp_path / "appdata" / "Verse"
+        app_dir = tmp_path / "appdata" / "Starlo"
 
         store1 = ConfigStore(data_dir=app_dir)
         assert store1.load_credentials().client_id == "legacy_id"
@@ -182,11 +182,35 @@ class TestConfigStore:
         assert not store2.credentials_path.exists()
         assert store2.load_credentials().client_id == ""
 
+    def test_migrates_legacy_verse_appdata_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
+        verse_dir = tmp_path / "appdata" / "Verse"
+        verse_dir.mkdir(parents=True)
+        (verse_dir / "credentials.json").write_text(
+            json.dumps({"client_id": "verse_id", "client_secret": "verse_sec"}),
+            encoding="utf-8",
+        )
+        (verse_dir / "settings.json").write_text(
+            json.dumps({"animation_id": "kinetic_stack"}),
+            encoding="utf-8",
+        )
+        (verse_dir / "custom_presets.json").write_text(
+            json.dumps({"presets": []}),
+            encoding="utf-8",
+        )
+
+        starlo_store = ConfigStore(data_dir=tmp_path / "appdata" / "Starlo")
+        assert starlo_store.load_credentials().client_id == "verse_id"
+        assert starlo_store.load_settings().animation_id == "kinetic_stack"
+        assert starlo_store.custom_presets_path.exists()
+
     def test_loads_plaintext_legacy_secret_seamlessly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Starlo")
         store.credentials_path.parent.mkdir(parents=True, exist_ok=True)
         store.credentials_path.write_text(
             json.dumps({"client_id": "cid", "client_secret": "plain_secret"}),
@@ -199,7 +223,7 @@ class TestConfigStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Starlo")
         assert store.custom_presets_path == store.data_dir / "custom_presets.json"
         assert store.load_custom_presets() == []
 
@@ -244,7 +268,7 @@ class TestConfigStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr("constellation.config.store._legacy_workspace_dir", lambda: tmp_path / "ws")
-        store = ConfigStore(data_dir=tmp_path / "appdata" / "Verse")
+        store = ConfigStore(data_dir=tmp_path / "appdata" / "Starlo")
 
         settings = AppearanceSettings(
             theme_id="custom",

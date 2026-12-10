@@ -1,5 +1,5 @@
 [project]
-name = "verse"
+name = "starlo"
 version = "1.0.0"
 description = "Translucent Windows desktop Spotify lyrics overlay with constellation, kinetic, and karaoke modes."
 readme = "README.md"
@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-verse = "main:main"
+starlo = "main:main"
 
 [dependency-groups]
 test = ["pytest>=8.0"]

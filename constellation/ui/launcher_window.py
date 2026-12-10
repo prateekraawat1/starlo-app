@@ -176,7 +176,7 @@ class LauncherWindow(QWidget):
         self._custom_preset_buttons: Dict[str, QPushButton] = {}
         self._custom_presets: Dict[str, CustomThemePreset] = {}
 
-        self.setWindowTitle("Verse")
+        self.setWindowTitle("Starlo")
         self.setWindowIcon(build_app_icon())
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -222,8 +222,8 @@ class LauncherWindow(QWidget):
         self.close_dot.setObjectName("TrafficClose")
         self.close_dot.setFixedSize(13, 13)
         self.close_dot.setCursor(Qt.PointingHandCursor)
-        self.close_dot.setToolTip("Quit Verse")
-        self.close_dot.setAccessibleName("Quit Verse")
+        self.close_dot.setToolTip("Quit Starlo")
+        self.close_dot.setAccessibleName("Quit Starlo")
         self.close_dot.clicked.connect(self._on_close_dot_clicked)
 
         self.min_dot = QPushButton("")
@@ -231,7 +231,7 @@ class LauncherWindow(QWidget):
         self.min_dot.setFixedSize(13, 13)
         self.min_dot.setCursor(Qt.PointingHandCursor)
         self.min_dot.setToolTip("Minimize")
-        self.min_dot.setAccessibleName("Minimize Verse")
+        self.min_dot.setAccessibleName("Minimize Starlo")
         self.min_dot.clicked.connect(self.showMinimized)
 
         topbar.addWidget(self.close_dot)
@@ -263,7 +263,7 @@ class LauncherWindow(QWidget):
         self.test_btn.setFixedHeight(48)
         self.test_btn.clicked.connect(self._on_secondary_clicked)
 
-        self.launch_btn = QPushButton("Launch Verse Overlay")
+        self.launch_btn = QPushButton("Launch Starlo Overlay")
         self.launch_btn.setObjectName("PrimaryButton")
         self.launch_btn.setCursor(Qt.PointingHandCursor)
         self.launch_btn.setFixedHeight(48)
@@ -625,7 +625,7 @@ class LauncherWindow(QWidget):
         self.speed_combo = self._make_combo(STARLIGHT_SPEEDS, "Starlight Speed", 148)
         self.scale_combo = self._make_combo(FONT_SCALES, "Lyric Size", 156)
         self.display_combo = self._make_combo([], "Target Display", 156)
-        self.display_combo.setToolTip("Select which display shows the Verse overlay")
+        self.display_combo.setToolTip("Select which display shows the Starlo overlay")
         self.refresh_screens()
         self.auto_fade_combo = self._make_combo(AUTO_FADE_OPTIONS, "Pause Fade", 148)
         self.auto_fade_combo.setToolTip(
@@ -770,7 +770,7 @@ class LauncherWindow(QWidget):
             self.form_container.hide()
             self.toggle_edit_btn.setText("Edit Details")
             self.toggle_edit_btn.show()
-            self.launch_btn.setText("Launch Verse Overlay")
+            self.launch_btn.setText("Launch Starlo Overlay")
 
             if SpotifyClient.has_cached_token_file(self._cache_path):
                 self._set_status_pill("Spotify Linked", connected=True)
@@ -915,10 +915,10 @@ class LauncherWindow(QWidget):
         else:
             self.test_btn.setText("Test Connection")
             self.launch_btn.setText(
-                "Launch Verse Overlay" if self._creds.is_complete else "Save && Launch Overlay"
+                "Launch Starlo Overlay" if self._creds.is_complete else "Save && Launch Overlay"
             )
-            self.close_dot.setToolTip("Quit Verse")
-            self.close_dot.setAccessibleName("Quit Verse")
+            self.close_dot.setToolTip("Quit Starlo")
+            self.close_dot.setAccessibleName("Quit Starlo")
 
     def _sync_stack_height(self) -> None:
         if hasattr(self, "customize_scroll"):
@@ -1029,7 +1029,7 @@ class LauncherWindow(QWidget):
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Export Custom Themes",
-            "verse-themes.json",
+            "starlo-themes.json",
             "JSON Files (*.json)",
         )
         if path:

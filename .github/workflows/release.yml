@@ -34,7 +34,7 @@ jobs:
         run: python -m pytest tests/ -v
 
       - name: Build executable
-        run: python -m PyInstaller --noconfirm --clean Verse.spec
+        run: python -m PyInstaller --noconfirm --clean Starlo.spec
 
       - name: Check SignPath configuration
         id: signpath_config
@@ -48,9 +48,9 @@ jobs:
           $enabled = ($hasToken -and $hasOrg).ToString().ToLowerInvariant()
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "enabled=$enabled`n")
           if ($enabled -eq "true") {
-            Write-Host "::notice::SignPath configuration detected; Verse.exe will be code-signed."
+            Write-Host "::notice::SignPath configuration detected; Starlo.exe will be code-signed."
           } else {
-            Write-Host "::notice::SignPath secrets/variables not configured (SIGNPATH_API_TOKEN / SIGNPATH_ORGANIZATION_ID). Continuing with unsigned Verse.exe."
+            Write-Host "::notice::SignPath secrets/variables not configured (SIGNPATH_API_TOKEN / SIGNPATH_ORGANIZATION_ID). Continuing with unsigned Starlo.exe."
           }
 
       - name: Upload unsigned executable for SignPath
@@ -58,8 +58,8 @@ jobs:
         if: steps.signpath_config.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: unsigned-verse-windows
-          path: dist/Verse.exe
+          name: unsigned-starlo-windows
+          path: dist/Starlo.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -69,7 +69,7 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'verse' }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'starlo' }}
           signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || (startsWith(github.ref, 'refs/tags/v') && 'release-signing' || 'test-signing') }}
           artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
           github-artifact-id: ${{ steps.upload_unsigned.outputs.artifact-id }}
@@ -81,9 +81,9 @@ jobs:
         if: steps.signpath_config.outputs.enabled == 'true'
         shell: pwsh
         run: |
-          $signed = Get-ChildItem -Path "dist-signed" -Filter "Verse.exe" -Recurse -File | Select-Object -First 1
+          $signed = Get-ChildItem -Path "dist-signed" -Filter "Starlo.exe" -Recurse -File | Select-Object -First 1
           if (-not $signed) {
-            throw "SignPath did not output a signed Verse.exe in dist-signed"
+            throw "SignPath did not output a signed Starlo.exe in dist-signed"
           }
           $sig = Get-AuthenticodeSignature -FilePath $signed.FullName
           Write-Host "Signature status: $($sig.Status) ($($sig.StatusMessage))"
@@ -94,25 +94,25 @@ jobs:
           if ($sig.TimeStamperCertificate) {
             Write-Host "Timestamp signer: $($sig.TimeStamperCertificate.Subject)"
           }
-          Copy-Item -Path $signed.FullName -Destination "dist\Verse.exe" -Force
+          Copy-Item -Path $signed.FullName -Destination "dist\Starlo.exe" -Force
 
       - name: Create checksum
         shell: pwsh
         run: |
-          $exe = "dist\Verse.exe"
+          $exe = "dist\Starlo.exe"
           if (!(Test-Path $exe)) {
             throw "PyInstaller did not create $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Verse.exe" | Set-Content -Path "dist\Verse.exe.sha256" -Encoding ascii
+          "$hash  Starlo.exe" | Set-Content -Path "dist\Starlo.exe.sha256" -Encoding ascii
 
       - name: Upload release files
         uses: actions/upload-artifact@v4
         with:
-          name: verse-windows-release
+          name: starlo-windows-release
           path: |
-            dist/Verse.exe
-            dist/Verse.exe.sha256
+            dist/Starlo.exe
+            dist/Starlo.exe.sha256
           if-no-files-found: error
           retention-days: 1
 
@@ -126,7 +126,7 @@ jobs:
       - name: Download build files
         uses: actions/download-artifact@v4
         with:
-          name: verse-windows-release
+          name: starlo-windows-release
           path: release-assets
 
       - name: Publish GitHub Release
@@ -134,7 +134,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            release-assets/Verse.exe \
-            release-assets/Verse.exe.sha256 \
-            --title "Verse $GITHUB_REF_NAME" \
+            release-assets/Starlo.exe \
+            release-assets/Starlo.exe.sha256 \
+            --title "Starlo $GITHUB_REF_NAME" \
             --generate-notes

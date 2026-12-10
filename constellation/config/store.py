@@ -2,9 +2,10 @@
 Persistent per-user AppData configuration store.
 
 Stores credentials (`credentials.json`), customization (`settings.json`), and
-OAuth tokens (`.spotify_cache`) in `%APPDATA%\\Verse` cleanly
+OAuth tokens (`.spotify_cache`) in `%APPDATA%\\Starlo` cleanly
 outside the source tree, automatically migrating any legacy local `config.json`,
-`.spotify_cache`, `%APPDATA%\\ConstellationLyrics`, or `%APPDATA%\\Verci` data once on first run.
+`.spotify_cache`, `%APPDATA%\\Verse`, `%APPDATA%\\ConstellationLyrics`,
+or `%APPDATA%\\Verci` data once on first run.
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ def _legacy_workspace_dir() -> Path:
 def user_data_dir() -> Path:
     appdata = os.environ.get("APPDATA")
     base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
-    return base / "Verse"
+    return base / "Starlo"
 
 
 def _read_json_any(path: Path, max_bytes: int | None = None) -> object:
@@ -100,11 +101,12 @@ class ConfigStore:
         if self._migration_marker.exists():
             return
 
-        for legacy_name in ("Verci", "ConstellationLyrics"):
+        for legacy_name in ("Verse", "Verci", "ConstellationLyrics"):
             legacy_app_dir = self.data_dir.parent / legacy_name
             for src, dst in (
                 (legacy_app_dir / "credentials.json", self.credentials_path),
                 (legacy_app_dir / "settings.json", self.settings_path),
+                (legacy_app_dir / "custom_presets.json", self.custom_presets_path),
                 (legacy_app_dir / ".spotify_cache", self.cache_path),
             ):
                 if not dst.exists() and src.exists():

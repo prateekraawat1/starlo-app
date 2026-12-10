@@ -24,7 +24,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="Verse",
+    name="Starlo",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -37,6 +37,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon="assets/verse.ico",
+    icon="assets/starlo.ico",
     version="packaging/file_version_info.txt",
 )

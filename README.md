@@ -1,4 +1,4 @@
-# Verse
+# Starlo
 
 A Windows desktop app and translucent click-through overlay that renders the
 currently playing Spotify track's lyrics as animated star constellations,
@@ -34,15 +34,15 @@ Blurred album artwork backdrop with moody vignette and bottom-to-center floating
    python main.py
    ```
 4. **First-time Spotify setup (inside the app UI):**
-   - On launch, Verse greets you with a setup window.
+   - On launch, Starlo greets you with a setup window.
    - Create a free app at https://developer.spotify.com/dashboard with Redirect URI `http://127.0.0.1:8888/callback`.
-   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\Verse` so you don't have to re-enter them).
+   - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay** (your credentials and OAuth token are saved automatically under `%APPDATA%\Starlo` so you don't have to re-enter them).
 
 ## Download for Windows
 
-If you don't want to install Python, download **`Verse.exe`** from the [latest GitHub Release](https://github.com/prateekraawat1/verse-app/releases). No Python installation or installer is needed. On first launch, connect Verse to Spotify using your own Spotify Client ID and Client Secret as described above.
+If you don't want to install Python, download **`Starlo.exe`** from the [latest GitHub Release](https://github.com/prateekraawat1/verse-app/releases). No Python installation or installer is needed. On first launch, connect Starlo to Spotify using your own Spotify Client ID and Client Secret as described above.
 
-Only download `Verse.exe` from the project's GitHub Releases page and verify its `Verse.exe.sha256` checksum (and Authenticode signature once SignPath signing is enabled — see [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)). Until a signed release builds SmartScreen reputation, Windows may still display a SmartScreen prompt on first launch.
+Only download `Starlo.exe` from the project's GitHub Releases page and verify its `Starlo.exe.sha256` checksum (and Authenticode signature once SignPath signing is enabled — see [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)). Until a signed release builds SmartScreen reputation, Windows may still display a SmartScreen prompt on first launch.
 
 ## Features & Architecture
 
@@ -64,7 +64,7 @@ Open the **Customize** tab (or click **Settings** in the floating top-right pill
 ```powershell
 python -m pip install -r requirements.txt
 python -m pip install "pyinstaller>=6.0"
-python -m PyInstaller --noconfirm --clean Verse.spec
+python -m PyInstaller --noconfirm --clean Starlo.spec
 ```
 
 ### Publishing a release (maintainers)
@@ -76,4 +76,4 @@ git tag v1.0.1
 git push origin v1.0.1
 ```
 
-The workflow runs the test suite, builds `Verse.exe` on Windows using `Verse.spec`, signs it via SignPath Foundation when repository signing credentials are configured (falling back cleanly to an unsigned build otherwise), computes `Verse.exe.sha256` after signing, and publishes both files to a GitHub Release. See [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md) for SignPath setup instructions and the project's code signing policy.
+The workflow runs the test suite, builds `Starlo.exe` on Windows using `Starlo.spec`, signs it via SignPath Foundation when repository signing credentials are configured (falling back cleanly to an unsigned build otherwise), computes `Starlo.exe.sha256` after signing, and publishes both files to a GitHub Release. See [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md) for SignPath setup instructions and the project's code signing policy.

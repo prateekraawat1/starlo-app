@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class TestWindowsPackaging:
     def test_ico_asset_contains_valid_png_frames(self):
-        ico_path = ROOT / "assets" / "verse.ico"
+        ico_path = ROOT / "assets" / "starlo.ico"
         data = ico_path.read_bytes()
         reserved, icon_type, count = struct.unpack_from("<HHH", data, 0)
         assert reserved == 0
@@ -47,8 +47,8 @@ class TestWindowsPackaging:
         assert f"prodvers={expected_tuple}" in text
         assert f"StringStruct(u'FileVersion', u'{expected_str}')" in text
         assert f"StringStruct(u'ProductVersion', u'{expected_str}')" in text
-        assert "StringStruct(u'OriginalFilename', u'Verse.exe')" in text
-        assert "StringStruct(u'ProductName', u'Verse')" in text
+        assert "StringStruct(u'OriginalFilename', u'Starlo.exe')" in text
+        assert "StringStruct(u'ProductName', u'Starlo')" in text
 
     def test_pyinstaller_can_load_version_info_when_installed(self):
         versioninfo = pytest.importorskip("PyInstaller.utils.win32.versioninfo")
@@ -57,10 +57,10 @@ class TestWindowsPackaging:
         )
         assert info.ffi.fileVersionMS >> 16 == int(__version__.split(".")[0])
 
-    def test_verse_spec_disables_upx_and_references_metadata(self):
-        spec_text = (ROOT / "Verse.spec").read_text(encoding="utf-8")
+    def test_starlo_spec_disables_upx_and_references_metadata(self):
+        spec_text = (ROOT / "Starlo.spec").read_text(encoding="utf-8")
         assert "upx=False" in spec_text
-        assert 'icon="assets/verse.ico"' in spec_text
+        assert 'icon="assets/starlo.ico"' in spec_text
         assert 'version="packaging/file_version_info.txt"' in spec_text
 
     def test_release_workflow_signs_and_verifies_before_checksum(self):

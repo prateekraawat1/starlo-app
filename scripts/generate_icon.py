@@ -1,4 +1,4 @@
-"""Generate the multi-resolution Windows .ico asset from Verse's vector badge."""
+"""Generate the multi-resolution Windows .ico asset from Starlo's vector badge."""
 from __future__ import annotations
 
 import os
@@ -54,7 +54,7 @@ def build_ico_bytes(sizes: tuple[int, ...] = ICON_SIZES) -> bytes:
 def main() -> None:
     app = QGuiApplication.instance() or QGuiApplication([])
     _ = app
-    out_path = ROOT / "assets" / "verse.ico"
+    out_path = ROOT / "assets" / "starlo.ico"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(build_ico_bytes())
     print(f"Wrote {out_path}")
