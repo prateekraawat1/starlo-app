@@ -9,7 +9,7 @@ Starlo's GitHub Actions release pipeline ([`.github/workflows/release.yml`](../.
 Starlo meets SignPath Foundation's core eligibility criteria: public GitHub repository, OSI-approved license ([`LICENSE`](../LICENSE), GPL-3.0), free distribution, and transparent CI builds in GitHub Actions.
 
 1. **Apply to SignPath Foundation**
-   - Submit an application at [https://signpath.org/apply](https://signpath.org/apply) linking this repository (`https://github.com/prateekraawat1/verse-app`) and this code signing policy.
+   - Submit an application at [https://signpath.org/apply](https://signpath.org/apply) linking this repository (`https://github.com/prateekraawat1/starlo-app`) and this code signing policy.
 2. **Connect the SignPath GitHub App**
    - Install the SignPath GitHub App on the repository so SignPath can verify build provenance directly from GitHub Actions artifacts.
 3. **Configure SignPath Project & Policies**

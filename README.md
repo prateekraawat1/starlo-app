@@ -55,7 +55,7 @@ GitHub Actions; standalone macOS app packaging is not provided.
 
 ## Download for Windows
 
-If you don't want to install Python, download **`Starlo.exe`** from the [latest GitHub Release](https://github.com/prateekraawat1/verse-app/releases). No Python installation or installer is needed. On first launch, connect Starlo to Spotify using your own Spotify Client ID and Client Secret as described above.
+If you don't want to install Python, download **`Starlo.exe`** from the [latest GitHub Release](https://github.com/prateekraawat1/starlo-app/releases). No Python installation or installer is needed. On first launch, connect Starlo to Spotify using your own Spotify Client ID and Client Secret as described above.
 
 Only download `Starlo.exe` from the project's GitHub Releases page and verify its `Starlo.exe.sha256` checksum (and Authenticode signature once SignPath signing is enabled — see [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)). Until a signed release builds SmartScreen reputation, Windows may still display a SmartScreen prompt on first launch.
 
