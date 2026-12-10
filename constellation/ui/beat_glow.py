@@ -1,4 +1,4 @@
-"""Beat Glow perimeter lighting controller and renderer for Verse overlay."""
+"""Beat Glow perimeter lighting controller and renderer for Starlo overlay."""
 from __future__ import annotations
 
 import math

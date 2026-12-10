@@ -1,0 +1,36 @@
+# UTF-8
+#
+# Windows PE version resource for Starlo.exe (used by PyInstaller).
+# Keep filevers/prodvers and FileVersion/ProductVersion aligned with constellation.__version__.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 0, 0, 0),
+    prodvers=(1, 0, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          u'040904B0',
+          [
+            StringStruct(u'CompanyName', u'Starlo Contributors'),
+            StringStruct(u'FileDescription', u'Starlo — Desktop Spotify Lyrics Overlay'),
+            StringStruct(u'FileVersion', u'1.0.0.0'),
+            StringStruct(u'InternalName', u'Starlo'),
+            StringStruct(u'LegalCopyright', u'Copyright (c) 2026 Starlo Contributors (GPL-3.0)'),
+            StringStruct(u'OriginalFilename', u'Starlo.exe'),
+            StringStruct(u'ProductName', u'Starlo'),
+            StringStruct(u'ProductVersion', u'1.0.0.0')
+          ]
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
+  ]
+)

@@ -24,7 +24,7 @@ _TIMESTAMP_RE = re.compile(r"\[(\d{1,4}):(\d+(?:\.\d+)?)\]")
 _OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\]$", re.IGNORECASE)
 
 _SESSION = requests.Session()
-_SESSION.headers.update({"User-Agent": "Verse/1.0 (Windows Desktop Lyrics)"})
+_SESSION.headers.update({"User-Agent": "Starlo/1.0 (Windows Desktop Lyrics)"})
 
 
 @dataclass

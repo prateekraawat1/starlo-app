@@ -9,7 +9,7 @@ from typing import Any
 
 _DPAPI_PREFIX = "dpapi:"
 _KEYRING_PREFIX = "keyring:"
-_KEYRING_SERVICE = "Verse"
+_KEYRING_SERVICE = "Starlo"
 _KEYRING_ACCOUNT = "spotify-client-secret"
 
 
@@ -22,7 +22,7 @@ def _keyring_module() -> Any:
         import keyring
     except ImportError as exc:
         raise CredentialStoreError(
-            "The macOS Keychain backend is missing. Reinstall Verse's requirements."
+            "The macOS Keychain backend is missing. Reinstall Starlo's requirements."
         ) from exc
     return keyring
 
@@ -63,7 +63,7 @@ def protect_secret(plaintext: str) -> str:
     kernel32 = ctypes.windll.kernel32
     ok = crypt32.CryptProtectData(
         ctypes.byref(in_blob),
-        "Verse Spotify Secret",
+        "Starlo Spotify Secret",
         None,
         None,
         None,
@@ -89,7 +89,11 @@ def unprotect_secret(stored: str) -> str:
             return ""
         keyring = _keyring_module()
         try:
-            return keyring.get_password(_KEYRING_SERVICE, _KEYRING_ACCOUNT) or ""
+            return (
+                keyring.get_password(_KEYRING_SERVICE, _KEYRING_ACCOUNT)
+                or keyring.get_password("Verse", _KEYRING_ACCOUNT)
+                or ""
+            )
         except keyring.errors.KeyringError as exc:
             raise CredentialStoreError(
                 "Could not read the Spotify Client Secret from the macOS Keychain."

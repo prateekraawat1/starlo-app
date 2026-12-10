@@ -1,4 +1,11 @@
-"""Persistent per-user configuration and Spotify cache storage."""
+"""
+Persistent per-user configuration and Spotify cache storage.
+
+Stores credentials (`credentials.json`), customization (`settings.json`), and
+OAuth tokens (`.spotify_cache`) under the platform app-data directory (`Starlo`),
+automatically migrating any legacy local `config.json`, `.spotify_cache`, or
+prior `Verse` / `ConstellationLyrics` / `Verci` directories once on first run.
+"""
 from __future__ import annotations
 
 import json
@@ -32,14 +39,14 @@ def _legacy_workspace_dir() -> Path:
 
 def user_data_dir() -> Path:
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Verse"
+        return Path.home() / "Library" / "Application Support" / "Starlo"
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA")
         base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
-        return base / "Verse"
+        return base / "Starlo"
     config_home = os.environ.get("XDG_CONFIG_HOME")
     base = Path(config_home) if config_home else Path.home() / ".config"
-    return base / "Verse"
+    return base / "Starlo"
 
 
 def _read_json_any(path: Path, max_bytes: int | None = None) -> object:
@@ -104,11 +111,12 @@ class ConfigStore:
         if self._migration_marker.exists():
             return
 
-        for legacy_name in ("Verci", "ConstellationLyrics"):
+        for legacy_name in ("Verse", "Verci", "ConstellationLyrics"):
             legacy_app_dir = self.data_dir.parent / legacy_name
             for src, dst in (
                 (legacy_app_dir / "credentials.json", self.credentials_path),
                 (legacy_app_dir / "settings.json", self.settings_path),
+                (legacy_app_dir / "custom_presets.json", self.custom_presets_path),
                 (legacy_app_dir / ".spotify_cache", self.cache_path),
             ):
                 if not dst.exists() and src.exists():

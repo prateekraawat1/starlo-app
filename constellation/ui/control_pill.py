@@ -28,7 +28,7 @@ class OverlayControlPill(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAccessibleName("Verse Overlay Controls")
+        self.setAccessibleName("Starlo Overlay Controls")
         self.setWindowOpacity(1.0)
 
         self._target_screen_index: int = 0
@@ -103,8 +103,8 @@ class OverlayControlPill(QWidget):
 
         if on_settings is not None:
             settings_btn = QPushButton("Settings")
-            settings_btn.setToolTip("Open Verse Setup & Customize")
-            settings_btn.setAccessibleName("Open Verse Settings")
+            settings_btn.setToolTip("Open Starlo Setup & Customize")
+            settings_btn.setAccessibleName("Open Starlo Settings")
             settings_btn.setCursor(Qt.PointingHandCursor)
             settings_btn.setStyleSheet(pill_btn_qss)
             settings_btn.clicked.connect(on_settings)
@@ -112,8 +112,8 @@ class OverlayControlPill(QWidget):
             self._collapsible_buttons.append(settings_btn)
 
         exit_btn = QPushButton("Exit")
-        exit_btn.setToolTip("Quit Verse")
-        exit_btn.setAccessibleName("Exit Verse")
+        exit_btn.setToolTip("Quit Starlo")
+        exit_btn.setAccessibleName("Exit Starlo")
         exit_btn.setCursor(Qt.PointingHandCursor)
         exit_btn.setStyleSheet(
             'QPushButton { color: #fff; background: rgba(255, 255, 255, 18); '

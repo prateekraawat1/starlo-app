@@ -1,5 +1,5 @@
 """
-Verse — Windows desktop entrypoint.
+Starlo — Windows desktop entrypoint.
 
 Run: python main.py
 """
@@ -16,7 +16,7 @@ from constellation.config.dpapi import CredentialStoreError
 from constellation.services.controller import AppController
 from constellation.ui.themes import build_app_icon
 
-_INSTANCE_SERVER_NAME = "VerseSingleInstanceSocket"
+_INSTANCE_SERVER_NAME = "StarloSingleInstanceSocket"
 
 
 def _set_windows_app_id() -> None:
