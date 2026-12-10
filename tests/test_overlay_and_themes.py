@@ -8,7 +8,7 @@ import re
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -22,6 +22,7 @@ from constellation.ui.themes import (
     THEME_PRESETS,
     contrast_text_color,
     contrast_text_hex,
+    match_word_emoji,
     relative_luminance,
 )
 from constellation.ui.overlay_window import ConstellationOverlay, OverlayControlPill
@@ -55,6 +56,29 @@ class TestThemeContrast:
 
 
 class TestConstellationOverlayRendering:
+    def test_kinetic_emoji_match_is_limited_to_selected_words(self):
+        assert match_word_emoji("eyes") == "👀"
+        assert match_word_emoji("Love!") == "❤️"
+        assert match_word_emoji("dead") == "💀"
+        assert match_word_emoji("laughing") == "😂"
+        assert match_word_emoji("party") == "🪩"
+        assert match_word_emoji("slay") == "👑"
+        assert match_word_emoji("cash") == "💸"
+        assert match_word_emoji("ordinary") is None
+
+    def test_kinetic_stack_renders_an_emoji_accent(self, qapp):
+        overlay = ConstellationOverlay(AppearanceSettings(animation_id="kinetic_stack"))
+        overlay.resize(640, 360)
+        line = Line(words=[Word("eyes", 1000, 1600)], start_ms=1000, end_ms=1600)
+        overlay.set_state(line, 1200)
+
+        canvas = QImage(640, 360, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+
+        assert canvas.pixelColor(320, 180).alpha() > 0
+        overlay.close()
+
     def _sample_line(self) -> Line:
         return Line(
             words=[
@@ -159,6 +183,31 @@ class TestConstellationOverlayRendering:
         canvas.fill(0)
         overlay.render(canvas)
         assert canvas.pixelColor(640, 360).alpha() > 0
+        overlay.close()
+
+    def test_last_constellation_word_glow_outlives_previous_line_fade(self, qapp):
+        overlay = ConstellationOverlay(AppearanceSettings(animation_id="constellation"))
+        overlay.resize(640, 360)
+        previous = Line(words=[Word("stay", 100, 500)], start_ms=100, end_ms=500)
+        current = Line(words=[Word("with", 500, 1000)], start_ms=500, end_ms=1000)
+        overlay.set_state(previous, 400)
+        last_point = overlay._points[-1]
+        overlay.set_state(current, 500)
+
+        canvas = QImage(640, 360, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.set_state(current, 850)
+        painter = QPainter(canvas)
+        overlay._draw_constellation_fade_out(painter)
+        painter.end()
+        assert canvas.pixelColor(round(last_point.x()), round(last_point.y())).alpha() > 0
+
+        canvas.fill(0)
+        overlay.set_state(current, 1100)
+        painter = QPainter(canvas)
+        overlay._draw_constellation_fade_out(painter)
+        painter.end()
+        assert canvas.pixelColor(round(last_point.x()), round(last_point.y())).alpha() == 0
         overlay.close()
 
     def test_blurred_album_art_cache_is_high_resolution_with_opaque_edges(self, qapp):
