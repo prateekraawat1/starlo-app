@@ -73,7 +73,12 @@ def test_controller_lifecycle_and_paused_tick_skips_redundant_repaints(
     ctrl._tick()
     assert len(calls) == 1
 
+    assert ctrl._control_pill._toggle_playback_btn.isEnabled()
+    assert ctrl._control_pill._toggle_playback_btn.text() == "Play"
+    ctrl._on_quick_animation_selected("constellation")
+    assert ctrl._control_pill._previous_btn.isHidden()
     ctrl._on_quick_animation_selected("album_kinetic")
+    assert not ctrl._control_pill._previous_btn.isHidden()
     assert ctrl._settings.animation_id == "album_kinetic"
     assert ctrl._launcher._settings.animation_id == "album_kinetic"
 

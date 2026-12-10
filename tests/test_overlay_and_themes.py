@@ -293,6 +293,43 @@ class TestConstellationOverlayRendering:
         pill.set_target_screen(0)
         pill.close()
 
+    def test_control_pill_music_controls_are_hidden_only_for_constellation(self, qapp):
+        actions = []
+        pill = OverlayControlPill(
+            on_exit=lambda: None,
+            on_animation_selected=lambda _id: None,
+            on_playback_action=actions.append,
+            current_animation_id="kinetic_stack",
+        )
+
+        assert not pill._previous_btn.isHidden()
+        assert not pill._toggle_playback_btn.isHidden()
+        assert not pill._next_btn.isHidden()
+        assert not pill._toggle_playback_btn.isEnabled()
+
+        pill.set_playback_state(True)
+        assert pill._toggle_playback_btn.text() == "Pause"
+        assert pill._toggle_playback_btn.isEnabled()
+        pill._previous_btn.click()
+        pill._toggle_playback_btn.click()
+        pill._next_btn.click()
+        assert actions == ["previous", "pause", "next"]
+
+        pill.set_playback_state(False)
+        assert pill._toggle_playback_btn.text() == "Play"
+        pill._toggle_playback_btn.click()
+        assert actions[-1] == "resume"
+
+        for animation_id in ("album_kinetic", "karaoke_flow", "minimal_subtitles"):
+            pill.set_current_animation(animation_id)
+            assert not pill._previous_btn.isHidden()
+
+        pill.set_current_animation("constellation")
+        assert pill._previous_btn.isHidden()
+        assert pill._toggle_playback_btn.isHidden()
+        assert pill._next_btn.isHidden()
+        pill.close()
+
     @pytest.mark.parametrize("anim_id", ["karaoke_flow", "minimal_subtitles"])
     def test_mini_preview_renders_new_modes_offscreen(self, qapp, anim_id: str):
         preview = MiniPreviewWidget(

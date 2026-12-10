@@ -5,7 +5,14 @@ from typing import Callable, List, Optional
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QMenu,
+    QPushButton,
+    QToolTip,
+    QWidget,
+)
 
 from constellation.ui.themes import ANIMATION_BY_ID, ANIMATION_OPTIONS, BEAT_VISUALIZER_MODES
 
@@ -21,6 +28,7 @@ class OverlayControlPill(QWidget):
         current_animation_id: str = "constellation",
         on_beat_visualizer_selected: Optional[Callable[[str], None]] = None,
         current_beat_visualizer_mode: str = "off",
+        on_playback_action: Optional[Callable[[str], None]] = None,
     ):
         super().__init__()
         self.setWindowFlags(
@@ -36,6 +44,11 @@ class OverlayControlPill(QWidget):
         self._hovered: bool = False
         self._menu_open: bool = False
         self._collapsible_buttons: List[QPushButton] = []
+        self._playback_buttons: List[QPushButton] = []
+        self._playback_available: bool = False
+        self._playback_is_playing: Optional[bool] = None
+        self._playback_busy: bool = False
+        self._current_animation_id = current_animation_id
 
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade_anim.setDuration(240)
@@ -61,6 +74,34 @@ class OverlayControlPill(QWidget):
 
         self._mode_btn: Optional[QPushButton] = None
         self._beat_vis_actions: dict[str, QAction] = {}
+        self._previous_btn: Optional[QPushButton] = None
+        self._toggle_playback_btn: Optional[QPushButton] = None
+        self._next_btn: Optional[QPushButton] = None
+        if on_playback_action is not None:
+            self._previous_btn = self._create_playback_button(
+                "Prev", "Previous track", "previous", on_playback_action, pill_btn_qss
+            )
+            self._toggle_playback_btn = self._create_playback_button(
+                "Play",
+                "Play or pause",
+                "toggle",
+                lambda _action: on_playback_action(
+                    "pause" if self._playback_is_playing else "resume"
+                ),
+                pill_btn_qss,
+            )
+            self._next_btn = self._create_playback_button(
+                "Next", "Next track", "next", on_playback_action, pill_btn_qss
+            )
+            for button in (
+                self._previous_btn,
+                self._toggle_playback_btn,
+                self._next_btn,
+            ):
+                layout.addWidget(button)
+                self._playback_buttons.append(button)
+                self._collapsible_buttons.append(button)
+
         if on_animation_selected is not None:
             mode_btn = QPushButton()
             mode_btn.setToolTip("Switch Lyric Animation Style")
@@ -98,7 +139,6 @@ class OverlayControlPill(QWidget):
             layout.addWidget(mode_btn)
             self._mode_btn = mode_btn
             self._collapsible_buttons.append(mode_btn)
-            self.set_current_animation(current_animation_id)
             self.set_current_beat_visualizer(current_beat_visualizer_mode)
 
         if on_settings is not None:
@@ -143,7 +183,26 @@ class OverlayControlPill(QWidget):
         layout.addWidget(toggle_btn)
         self._toggle_btn = toggle_btn
 
+        self.set_current_animation(current_animation_id)
         self._reposition()
+
+    @staticmethod
+    def _create_playback_button(
+        text: str,
+        accessible_name: str,
+        action: str,
+        callback: Callable[[str], None],
+        style: str,
+    ) -> QPushButton:
+        button = QPushButton(text)
+        button.setToolTip(accessible_name)
+        button.setAccessibleName(accessible_name)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setStyleSheet(style)
+        button.clicked.connect(
+            lambda _checked=False, command=action: callback(command)
+        )
+        return button
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -152,6 +211,7 @@ class OverlayControlPill(QWidget):
         self._collapsed = bool(collapsed)
         for btn in self._collapsible_buttons:
             btn.setVisible(not self._collapsed)
+        self._sync_playback_controls()
         if self._collapsed:
             self._toggle_btn.setText("✦")
             self._toggle_btn.setToolTip("Expand overlay controls")
@@ -202,12 +262,41 @@ class OverlayControlPill(QWidget):
         super().leaveEvent(event)
 
     def set_current_animation(self, animation_id: str) -> None:
+        self._current_animation_id = animation_id
         if self._mode_btn is not None:
             opt = ANIMATION_BY_ID.get(animation_id)
             label = opt.name if opt else "Style"
             self._mode_btn.setText(f"{label} ▾")
             self._mode_btn.setAccessibleName(f"Lyric style: {label}")
-            self._reposition()
+        self._sync_playback_controls()
+        self._reposition()
+
+    def set_playback_state(self, is_playing: Optional[bool]) -> None:
+        self._playback_is_playing = is_playing
+        self._playback_available = is_playing is not None
+        if self._toggle_playback_btn is not None:
+            is_playing_now = bool(is_playing)
+            label = "Pause" if is_playing_now else "Play"
+            action = "Pause playback" if is_playing_now else "Resume playback"
+            self._toggle_playback_btn.setText(label)
+            self._toggle_playback_btn.setToolTip(action)
+            self._toggle_playback_btn.setAccessibleName(action)
+        self._sync_playback_controls()
+
+    def set_playback_controls_busy(self, busy: bool) -> None:
+        self._playback_busy = bool(busy)
+        self._sync_playback_controls()
+
+    def show_playback_error(self, message: str) -> None:
+        if message:
+            QToolTip.showText(self.mapToGlobal(self.rect().center()), message, self)
+
+    def _sync_playback_controls(self) -> None:
+        visible = self._current_animation_id != "constellation" and not self._collapsed
+        enabled = visible and self._playback_available and not self._playback_busy
+        for button in self._playback_buttons:
+            button.setVisible(visible)
+            button.setEnabled(enabled)
 
     def set_current_beat_visualizer(self, mode_id: str) -> None:
         for key, act in self._beat_vis_actions.items():

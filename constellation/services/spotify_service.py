@@ -9,7 +9,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import urlparse
 
 import requests
@@ -22,7 +22,8 @@ from spotipy.oauth2 import SpotifyOAuth
 from constellation.config.models import DEFAULT_REDIRECT_URI, SpotifyCredentials
 from constellation.services.lyrics_service import LyricsService
 
-SCOPES = "user-read-currently-playing user-read-playback-state"
+SCOPES = "user-read-currently-playing user-read-playback-state user-modify-playback-state"
+PlaybackAction = Literal["previous", "next", "pause", "resume"]
 _MAX_ART_BYTES = 5 * 1024 * 1024  # 5 MiB cap for album art downloads
 _TRUSTED_ART_SUFFIXES = (".scdn.co", ".spotifycdn.com")
 _TRUSTED_ART_EXACT = frozenset({"scdn.co", "spotifycdn.com"})
@@ -204,6 +205,18 @@ class SpotifyClient:
             album_name=album_name,
         )
 
+    def previous_track(self) -> None:
+        self._sp.previous_track()
+
+    def next_track(self) -> None:
+        self._sp.next_track()
+
+    def pause_playback(self) -> None:
+        self._sp.pause_playback()
+
+    def resume_playback(self) -> None:
+        self._sp.start_playback()
+
     @staticmethod
     def estimated_progress_ms(state: PlaybackState) -> int:
         if not state.is_playing:
@@ -242,6 +255,60 @@ class ConnectionVerifyWorker(QThread):
             ok = False
             msg = sanitize_spotify_error(exc, self._creds.client_secret)
         self.finished_check.emit(ok, msg)
+
+
+class PlaybackCommandWorker(QThread):
+    """Runs a Spotify playback-control request off the GUI thread."""
+
+    command_finished = Signal(str, bool, str)  # action, succeeded, safe error message
+
+    def __init__(
+        self,
+        creds: SpotifyCredentials,
+        cache_path: str,
+        action: PlaybackAction,
+    ):
+        super().__init__()
+        self._creds = creds
+        self._cache_path = cache_path
+        self._action = action
+
+    def run(self) -> None:
+        try:
+            client = SpotifyClient(
+                self._creds.client_id,
+                self._creds.client_secret,
+                redirect_uri=self._creds.redirect_uri,
+                cache_path=self._cache_path,
+            )
+            if self._action == "previous":
+                client.previous_track()
+            elif self._action == "next":
+                client.next_track()
+            elif self._action == "pause":
+                client.pause_playback()
+            elif self._action == "resume":
+                client.resume_playback()
+            else:
+                raise ValueError(f"Unsupported Spotify playback action: {self._action}")
+        except Exception as exc:
+            message = sanitize_spotify_error(exc, self._creds.client_secret)
+            if (
+                getattr(exc, "http_status", None) == 403
+                or "403" in str(exc).lower()
+                or "forbidden" in str(exc).lower()
+            ):
+                message = (
+                    "Spotify denied playback control (403). Click Reset Sign-In to grant "
+                    "playback permission, then verify your Spotify app settings."
+                )
+            self.command_finished.emit(
+                self._action,
+                False,
+                message,
+            )
+        else:
+            self.command_finished.emit(self._action, True, "")
 
 
 class PlaybackSyncWorker(QThread):

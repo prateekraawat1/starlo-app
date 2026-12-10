@@ -22,6 +22,8 @@ from constellation.config.store import ConfigStore
 from constellation.services.hotkeys import GlobalHotkeyManager
 from constellation.services.lyrics_service import Line, LyricsService, current_line
 from constellation.services.spotify_service import (
+    PlaybackAction,
+    PlaybackCommandWorker,
     PlaybackState,
     PlaybackSyncWorker,
     SpotifyClient,
@@ -62,6 +64,7 @@ class AppController(QObject):
 
         self._poll_worker: Optional[PlaybackSyncWorker] = None
         self._retiring_workers: List[PlaybackSyncWorker] = []
+        self._playback_command_workers: List[PlaybackCommandWorker] = []
         self._last_render_key: Optional[Tuple[Optional[int], int, float]] = None
 
         self._launcher = LauncherWindow(
@@ -266,6 +269,9 @@ class AppController(QObject):
         if self._control_pill is not None:
             self._control_pill.set_current_animation(settings.animation_id)
             self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
+            self._control_pill.set_playback_state(
+                self._playback_state.is_playing if self._playback_state is not None else None
+            )
             self._control_pill.set_target_screen(settings.target_screen_index)
             if self._control_pill.isVisible():
                 self._control_pill.raise_()
@@ -315,10 +321,14 @@ class AppController(QObject):
                 current_animation_id=settings.animation_id,
                 on_beat_visualizer_selected=self._on_quick_beat_visualizer_selected,
                 current_beat_visualizer_mode=settings.beat_visualizer_mode,
+                on_playback_action=self._on_playback_action,
             )
         else:
             self._control_pill.set_current_animation(settings.animation_id)
             self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
+        self._control_pill.set_playback_state(
+            self._playback_state.is_playing if self._playback_state is not None else None
+        )
         self._control_pill.set_target_screen(settings.target_screen_index)
         self._control_pill.show()
         self._control_pill.raise_()
@@ -386,6 +396,10 @@ class AppController(QObject):
     def _on_playback_updated(self, state: Optional[PlaybackState]) -> None:
         self._playback_state = state
         self._last_render_key = None
+        if self._control_pill is not None:
+            self._control_pill.set_playback_state(
+                state.is_playing if state is not None else None
+            )
         if state is None:
             self._paused_since = None
             self._smooth_progress_ms = None
@@ -431,6 +445,38 @@ class AppController(QObject):
                 elif abs(drift) > 15.0:
                     # Slew toward Spotify poll to keep tight sync without jarring jumps.
                     self._smooth_progress_ms += drift * 0.55
+
+    def _on_playback_action(self, action: PlaybackAction) -> None:
+        if any(worker.isRunning() for worker in self._playback_command_workers):
+            return
+        worker = PlaybackCommandWorker(
+            self._creds,
+            str(self._store.cache_path),
+            action,
+        )
+        self._playback_command_workers.append(worker)
+        worker.command_finished.connect(self._on_playback_command_finished)
+        worker.finished.connect(
+            lambda w=worker: self._on_playback_command_thread_finished(w)
+        )
+        if self._control_pill is not None:
+            self._control_pill.set_playback_controls_busy(True)
+        worker.start()
+
+    def _on_playback_command_finished(
+        self, _action: str, succeeded: bool, message: str
+    ) -> None:
+        if self._control_pill is not None:
+            self._control_pill.set_playback_controls_busy(False)
+            if not succeeded:
+                self._control_pill.show_playback_error(message)
+
+    def _on_playback_command_thread_finished(
+        self, worker: PlaybackCommandWorker
+    ) -> None:
+        if worker in self._playback_command_workers:
+            self._playback_command_workers.remove(worker)
+        worker.deleteLater()
 
     def _on_lyrics_updated(self, _track_id: str, lines: List[Line]) -> None:
         self._lines = lines
@@ -508,6 +554,9 @@ class AppController(QObject):
     def shutdown(self) -> None:
         self._hotkeys.uninstall(self._app)
         self.stop_overlay()
+        for worker in tuple(self._playback_command_workers):
+            if worker.isRunning():
+                worker.wait(7000)
         self._launcher.shutdown_workers()
         if self._control_pill is not None:
             self._control_pill.close()

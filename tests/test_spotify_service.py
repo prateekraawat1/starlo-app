@@ -11,6 +11,8 @@ import requests
 from constellation.config.models import SpotifyCredentials
 from constellation.services.lyrics_service import Line, LyricsResult, LyricsService, Word
 from constellation.services.spotify_service import (
+    SCOPES,
+    PlaybackCommandWorker,
     PlaybackState,
     PlaybackSyncWorker,
     SpotifyClient,
@@ -59,6 +61,78 @@ class TestErrorSanitization:
         err_401 = requests.HTTPError("401 Unauthorized: invalid_client")
         msg = sanitize_spotify_error(err_401)
         assert "Reset Sign-In" in msg or "credentials" in msg.lower()
+
+    def test_preserves_dashboard_guidance_for_general_forbidden_errors(self):
+        msg = sanitize_spotify_error(requests.HTTPError("403 Forbidden"))
+        assert "Developer Dashboard" in msg
+
+
+class TestPlaybackCommandWorker:
+    @pytest.mark.parametrize(
+        ("action", "method"),
+        [
+            ("previous", "previous_track"),
+            ("next", "next_track"),
+            ("pause", "pause_playback"),
+            ("resume", "resume_playback"),
+        ],
+    )
+    def test_dispatches_spotify_playback_commands(
+        self, monkeypatch: pytest.MonkeyPatch, action: str, method: str
+    ):
+        called = []
+
+        class FakeSpotifyClient:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def __getattr__(self, name):
+                return lambda: called.append(name)
+
+        monkeypatch.setattr(
+            "constellation.services.spotify_service.SpotifyClient", FakeSpotifyClient
+        )
+        worker = PlaybackCommandWorker(
+            SpotifyCredentials("cid", "secret"), ".spotify_cache", action
+        )
+        results = []
+        worker.command_finished.connect(
+            lambda command, ok, message: results.append((command, ok, message))
+        )
+
+        worker.run()
+
+        assert called == [method]
+        assert results == [(action, True, "")]
+
+    def test_requests_playback_control_scope(self):
+        assert "user-modify-playback-state" in SCOPES
+
+    def test_reports_reauthorization_guidance_for_forbidden_control(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        class FakeSpotifyClient:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def next_track(self):
+                raise requests.HTTPError("403 Forbidden: insufficient client scope")
+
+        monkeypatch.setattr(
+            "constellation.services.spotify_service.SpotifyClient", FakeSpotifyClient
+        )
+        worker = PlaybackCommandWorker(
+            SpotifyCredentials("cid", "secret"), ".spotify_cache", "next"
+        )
+        results = []
+        worker.command_finished.connect(
+            lambda command, ok, message: results.append((command, ok, message))
+        )
+
+        worker.run()
+
+        assert results[0][0:2] == ("next", False)
+        assert "Reset Sign-In" in results[0][2]
 
 
 class TestPlaybackParsing:
