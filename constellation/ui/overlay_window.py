@@ -111,6 +111,7 @@ class ConstellationOverlay(QWidget):
 
         self._album_palette_override: Optional[Tuple[str, str, str, str]] = None
         self._idle_fade: float = 1.0
+        self._bottom_dock_clearance_px: int = 0
         self._karaoke_scroll_pos: float = 0.0
         self._karaoke_wrap_cache: Dict[Tuple[int, int, int], List[List[Word]]] = {}
         self._text_path_cache: OrderedDict[
@@ -281,6 +282,13 @@ class ConstellationOverlay(QWidget):
         """Set overall overlay opacity multiplier clamped to [0.0, 1.0]."""
         self._idle_fade = max(0.0, min(1.0, float(factor)))
         self.update()
+
+    def set_bottom_dock_clearance(self, clearance_px: int) -> None:
+        """Reserve bottom-center space for PlaybackControlCenter so lyrics & cards never collide."""
+        new_val = max(0, int(clearance_px))
+        if new_val != self._bottom_dock_clearance_px:
+            self._bottom_dock_clearance_px = new_val
+            self.update()
 
     def set_target_screen(self, screen_index: int) -> None:
         """Move and resize the overlay onto the target display screen."""
@@ -544,7 +552,8 @@ class ConstellationOverlay(QWidget):
         if not self._line or not self._line.words:
             if self._is_instrumental and not self._all_lines:
                 self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
-            self._draw_album_info_card(painter, w, h)
+            if self._bottom_dock_clearance_px == 0:
+                self._draw_album_info_card(painter, w, h)
             return
 
         points = self._points
@@ -692,7 +701,8 @@ class ConstellationOverlay(QWidget):
                 label_rect = QRectF(point.x() - 150.0, point.y() + 8.0, 300.0, 26.0)
                 painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, word.text)
 
-        self._draw_album_info_card(painter, w, h)
+        if self._bottom_dock_clearance_px == 0:
+            self._draw_album_info_card(painter, w, h)
 
     def _draw_constellation_fade_out(self, painter: QPainter) -> None:
         if (
@@ -1019,7 +1029,8 @@ class ConstellationOverlay(QWidget):
         elif self._is_instrumental and not self._all_lines:
             self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
 
-        self._draw_album_info_card(painter, w, h)
+        if self._bottom_dock_clearance_px == 0:
+            self._draw_album_info_card(painter, w, h)
 
     # ------------------------------------------------------------------
     # Mode 3: Album Art Backdrop + Bottom-to-Middle Floating Kinetic Lyrics
@@ -1371,10 +1382,13 @@ class ConstellationOverlay(QWidget):
 
         if self._line and self._line.words:
             y_ratio, scale, alpha = self._album_line_pose(self._line, self._progress_ms)
+            y_px = h * y_ratio
+            if self._bottom_dock_clearance_px > 0:
+                y_px = min(y_px, h - self._bottom_dock_clearance_px - 44.0)
             self._draw_kinetic_line(
                 painter,
                 self._line,
-                QPointF(w * 0.5, h * y_ratio),
+                QPointF(w * 0.5, y_px),
                 global_scale=scale,
                 global_alpha=alpha,
                 progressive=True,
@@ -1382,9 +1396,8 @@ class ConstellationOverlay(QWidget):
         elif self._is_instrumental and not self._all_lines:
             self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
 
-        self._draw_album_info_card(painter, w, h)
-
-        self._draw_album_info_card(painter, w, h)
+        if self._bottom_dock_clearance_px == 0:
+            self._draw_album_info_card(painter, w, h)
 
     # ------------------------------------------------------------------
     # Mode 4: Karaoke Flow (Spotify / Apple Music inspired editorial lyrics)
@@ -1440,8 +1453,12 @@ class ConstellationOverlay(QWidget):
         return rows
 
     def _draw_karaoke_header(self, painter: QPainter, col_left: float, top_y: float, col_w: float) -> float:
-        """Draw Spotify/Instagram-style top header with cover thumbnail & track metadata."""
-        if not self._settings.show_album_card or not self._track_name:
+        """Draw editorial header when PlaybackControlCenter is not docked below."""
+        if (
+            self._bottom_dock_clearance_px > 0
+            or not self._settings.show_album_card
+            or not self._track_name
+        ):
             return top_y
 
         thumb_size = 50.0
@@ -1639,6 +1656,8 @@ class ConstellationOverlay(QWidget):
 
         focus_y = max(lyrics_min_y + line_h * 1.1, h * 0.43)
         bottom_limit = h * 0.90
+        if self._bottom_dock_clearance_px > 0:
+            bottom_limit = min(bottom_limit, h - self._bottom_dock_clearance_px)
 
         for idx in range(start_idx, end_idx + 1):
             rel = idx - scroll_pos
@@ -1743,18 +1762,28 @@ class ConstellationOverlay(QWidget):
         sub_text = fm_sub.elidedText(next_text, Qt.ElideRight, int(max_text_w)) if next_text else ""
         sub_w = fm_sub.horizontalAdvance(sub_text) if sub_text else 0.0
 
-        show_bar = self._settings.show_progress_bar and self._duration_ms > 0
+        show_bar = (
+            self._settings.show_progress_bar
+            and self._duration_ms > 0
+            and self._bottom_dock_clearance_px == 0
+        )
         min_bar_w = 240.0 if show_bar else 0.0
         capsule_w = min(max_capsule_w, max(main_w, sub_w, min_bar_w) + pad_x * 2.0)
         main_h = fm_main.height()
         sub_h = (fm_sub.height() + 4.0) if sub_text else 0.0
-        bar_h = 18.0 if show_bar else 0.0
+        bar_h = 22.0 if show_bar else 0.0
         capsule_h = pad_y * 2.0 + main_h + sub_h + bar_h
 
         center_y = h * 0.86
+        max_bottom = (
+            max(h * 0.55 + capsule_h, h - self._bottom_dock_clearance_px)
+            if self._bottom_dock_clearance_px > 0
+            else h - 16.0
+        )
+        top_y = max(16.0, min(max_bottom - capsule_h, center_y - capsule_h * 0.5))
         capsule_rect = QRectF(
             (w - capsule_w) * 0.5,
-            max(16.0, min(h - capsule_h - 16.0, center_y - capsule_h * 0.5)),
+            top_y,
             capsule_w,
             capsule_h,
         )
@@ -1793,7 +1822,7 @@ class ConstellationOverlay(QWidget):
         if show_bar:
             prog_rect = QRectF(
                 capsule_rect.left() + pad_x,
-                capsule_rect.bottom() - pad_y - 12.0,
+                capsule_rect.top() + pad_y + main_h + sub_h + 4.0,
                 capsule_w - pad_x * 2.0,
                 16.0,
             )

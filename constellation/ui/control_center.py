@@ -221,7 +221,7 @@ class PlaybackControlCenter(QWidget):
 
     _BASE_WIDTH = 448
     _COMPACT_HEIGHT = 78
-    _EXPANDED_HEIGHT = 102
+    _EXPANDED_HEIGHT = 96
 
     def __init__(
         self,
@@ -251,7 +251,7 @@ class PlaybackControlCenter(QWidget):
         self._glow_intensity = 0.85
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(13, 10, 13, 10)
+        root.setContentsMargins(14, 9, 14, 9)
         root.setSpacing(6)
 
         top_row = QHBoxLayout()
@@ -277,7 +277,7 @@ class PlaybackControlCenter(QWidget):
         self._track_label.setAccessibleName("Track title")
         self._track_label.setFont(title_font)
         self._track_label.setStyleSheet("color: #f3f6ff; background: transparent;")
-        self._track_label.setFixedWidth(174)
+        self._track_label.setMaximumWidth(182)
 
         self._eq_badge = _EqualizerBadge(self)
         self._eq_badge.hide()
@@ -294,7 +294,7 @@ class PlaybackControlCenter(QWidget):
         self._artist_label.setAccessibleName("Artist")
         self._artist_label.setFont(artist_font)
         self._artist_label.setStyleSheet("color: #b7c1d5; background: transparent;")
-        self._artist_label.setFixedWidth(194)
+        self._artist_label.setMaximumWidth(202)
 
         details.addLayout(title_row)
         details.addWidget(self._artist_label)
@@ -388,12 +388,12 @@ class PlaybackControlCenter(QWidget):
         artist = artist_name or "Start a track to see its lyrics"
         self._track_label.setText(
             QFontMetrics(self._track_label.font()).elidedText(
-                title, Qt.ElideRight, self._track_label.width()
+                title, Qt.ElideRight, self._track_label.maximumWidth()
             )
         )
         self._artist_label.setText(
             QFontMetrics(self._artist_label.font()).elidedText(
-                artist, Qt.ElideRight, self._artist_label.width()
+                artist, Qt.ElideRight, self._artist_label.maximumWidth()
             )
         )
         if is_playing:

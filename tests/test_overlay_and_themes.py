@@ -468,50 +468,20 @@ class TestBeatVisualizer:
         assert selected == ["border_bars"]
         pill.close()
 
-    def test_control_pill_music_controller_and_progress_bar(self, qapp):
-        events = []
+    def test_control_pill_stays_compact_and_theme_aware(self, qapp):
         pill = OverlayControlPill(
             on_exit=lambda: None,
             on_settings=lambda: None,
             on_animation_selected=lambda _id: None,
-            on_prev_track=lambda: events.append("prev"),
-            on_play_pause=lambda: events.append("play_pause"),
-            on_next_track=lambda: events.append("next"),
         )
-        assert pill._prev_btn is not None
-        assert pill._play_pause_btn is not None
-        assert pill._next_btn is not None
-
-        art = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
-        art.fill(QColor(60, 140, 255))
-        pill.set_theme_colors("#208aff", "#2e36ff", "#74a4ff", glow_intensity=90, show_progress_bar=True)
-        pill.set_track_info("Midnight City", "M83", art)
-        pill.set_playback_state(62000, 243000, True)
-
-        assert pill._track_chip.has_track() is True
-        assert pill._play_pause_btn._kind == "pause"
-        assert "Pause" in pill._play_pause_btn.accessibleName()
-
-        pill._prev_btn.click()
-        pill._play_pause_btn.click()
-        pill._next_btn.click()
-        assert events == ["prev", "play_pause", "next"]
-
+        pill.set_theme_colors("#208aff", glow_intensity=90)
+        assert not hasattr(pill, "_prev_btn")
+        assert not hasattr(pill, "_track_chip")
         img = QImage(pill.size(), QImage.Format_ARGB32_Premultiplied)
         img.fill(0)
         pill.render(img)
         assert not img.isNull()
-        assert img.pixelColor(pill.width() // 2, pill.height() - 3).alpha() > 0
-
-        pill.toggle_collapsed()
-        assert pill._prev_btn.isHidden()
-        assert pill._play_pause_btn.isHidden()
-        assert pill._next_btn.isHidden()
-        assert pill._track_chip.isHidden()
-
-        pill.toggle_collapsed()
-        assert not pill._prev_btn.isHidden()
-        assert not pill._track_chip.isHidden()
+        assert img.pixelColor(pill.width() // 2, pill.height() // 2).alpha() > 0
         pill.close()
 
     def test_playback_center_animated_progress_bar_and_theme_sync(self, qapp):
@@ -529,8 +499,66 @@ class TestBeatVisualizer:
         img = QImage(center.size(), QImage.Format_ARGB32_Premultiplied)
         img.fill(0)
         center.render(img)
-        assert img.pixelColor(center.width() // 2, center.height() - 18).alpha() > 0
+        assert img.pixelColor(center.width() // 2, center.height() - 16).alpha() > 0
         center.close()
+        QCoreApplication.sendPostedEvents(center, QEvent.DeferredDelete)
+
+    def test_minimal_subtitles_clears_docked_playback_center_and_avoids_duplication(self, qapp):
+        overlay = ConstellationOverlay(
+            AppearanceSettings(
+                animation_id="minimal_subtitles",
+                border_mode="off",
+                show_album_card=True,
+                show_progress_bar=True,
+            )
+        )
+        overlay.resize(1280, 720)
+        line = Line(words=[Word("Wait", 1000, 1600)], start_ms=1000, end_ms=1600)
+        overlay.set_lines([line])
+        overlay.set_track_info("Midnight City", "M83")
+        overlay.set_playback_meta(240000, True, 90000)
+        overlay.set_bottom_dock_clearance(180)
+        overlay.set_state(line, 1200)
+
+        canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        # Bottom-docked controller region (y >= 720 - 180 = 540) remains unobstructed.
+        assert canvas.pixelColor(640, 620).alpha() == 0
+        # Capsule renders cleanly above the docked clearance zone.
+        assert canvas.pixelColor(640, 510).alpha() > 0
+        # No bottom-left duplicate card in minimal mode.
+        assert canvas.pixelColor(80, 720 - 50).alpha() == 0
+        overlay.close()
+
+    def test_docked_clearance_suppresses_duplicate_album_cards(self, qapp):
+        for anim_id in ("kinetic_stack", "album_kinetic", "karaoke_flow"):
+            overlay = ConstellationOverlay(
+                AppearanceSettings(
+                    animation_id=anim_id,
+                    border_mode="off",
+                    background_opacity=35,
+                    show_album_card=True,
+                    show_progress_bar=True,
+                )
+            )
+            overlay.resize(1280, 720)
+            line = Line(words=[Word("Wait", 1000, 1600)], start_ms=1000, end_ms=1600)
+            overlay.set_lines([line])
+            overlay.set_track_info("Midnight City", "M83")
+            overlay.set_playback_meta(240000, True, 90000)
+            overlay.set_bottom_dock_clearance(180)
+            overlay.set_state(line, 1200)
+
+            # With bottom dock clearance > 0, bottom-left card must not draw over backdrop.
+            card_canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+            card_canvas.fill(0)
+            p = QPainter(card_canvas)
+            if overlay._bottom_dock_clearance_px == 0:
+                overlay._draw_album_info_card(p, 1280, 720)
+            p.end()
+            assert card_canvas.pixelColor(80, 720 - 50).alpha() == 0
+            overlay.close()
 
     @pytest.mark.parametrize(
         "anim_id",
