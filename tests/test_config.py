@@ -75,6 +75,11 @@ class TestAppearanceSettings:
         assert settings.beat_visualizer_mode == defaults.beat_visualizer_mode
         assert settings.starlight_speed == defaults.starlight_speed
         assert settings.font_scale == defaults.font_scale
+        assert settings.show_progress_bar is True
+
+    def test_from_dict_preserves_show_progress_bar_false(self):
+        settings = AppearanceSettings.from_dict({"show_progress_bar": False})
+        assert settings.show_progress_bar is False
 
     def test_from_dict_clamps_numeric_bounds(self):
         low = AppearanceSettings.from_dict({"glow_intensity": -5, "background_opacity": 0})

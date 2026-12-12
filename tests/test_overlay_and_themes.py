@@ -467,3 +467,114 @@ class TestBeatVisualizer:
         pill._beat_vis_actions["border_bars"].trigger()
         assert selected == ["border_bars"]
         pill.close()
+
+    def test_control_pill_music_controller_and_progress_bar(self, qapp):
+        events = []
+        pill = OverlayControlPill(
+            on_exit=lambda: None,
+            on_settings=lambda: None,
+            on_animation_selected=lambda _id: None,
+            on_prev_track=lambda: events.append("prev"),
+            on_play_pause=lambda: events.append("play_pause"),
+            on_next_track=lambda: events.append("next"),
+        )
+        assert pill._prev_btn is not None
+        assert pill._play_pause_btn is not None
+        assert pill._next_btn is not None
+
+        art = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
+        art.fill(QColor(60, 140, 255))
+        pill.set_theme_colors("#208aff", "#2e36ff", "#74a4ff", glow_intensity=90, show_progress_bar=True)
+        pill.set_track_info("Midnight City", "M83", art)
+        pill.set_playback_state(62000, 243000, True)
+
+        assert pill._track_chip.has_track() is True
+        assert pill._play_pause_btn._kind == "pause"
+        assert "Pause" in pill._play_pause_btn.accessibleName()
+
+        pill._prev_btn.click()
+        pill._play_pause_btn.click()
+        pill._next_btn.click()
+        assert events == ["prev", "play_pause", "next"]
+
+        img = QImage(pill.size(), QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        pill.render(img)
+        assert not img.isNull()
+        assert img.pixelColor(pill.width() // 2, pill.height() - 3).alpha() > 0
+
+        pill.toggle_collapsed()
+        assert pill._prev_btn.isHidden()
+        assert pill._play_pause_btn.isHidden()
+        assert pill._next_btn.isHidden()
+        assert pill._track_chip.isHidden()
+
+        pill.toggle_collapsed()
+        assert not pill._prev_btn.isHidden()
+        assert not pill._track_chip.isHidden()
+        pill.close()
+
+    def test_playback_center_animated_progress_bar_and_theme_sync(self, qapp):
+        center = PlaybackControlCenter(
+            on_playback_action=lambda _act: None,
+            current_animation_id="kinetic_stack",
+        )
+        assert center._progress_bar.isHidden()
+        center.set_playback_info("Starlight", "Muse", True)
+        center.set_theme_colors("#208aff", "#2e36ff", "#74a4ff", 90, show_progress_bar=True)
+        center.set_playback_progress(75000, 240000, True)
+        assert not center._progress_bar.isHidden()
+        assert not center._eq_badge.isHidden()
+
+        img = QImage(center.size(), QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        center.render(img)
+        assert img.pixelColor(center.width() // 2, center.height() - 18).alpha() > 0
+        center.close()
+
+    @pytest.mark.parametrize(
+        "anim_id",
+        ["constellation", "kinetic_stack", "album_kinetic", "karaoke_flow", "minimal_subtitles"],
+    )
+    def test_overlay_renders_animated_song_progress_across_modes(self, qapp, anim_id: str):
+        settings = AppearanceSettings(animation_id=anim_id, show_album_card=True, show_progress_bar=True)
+        overlay = ConstellationOverlay(settings)
+        overlay.resize(1280, 720)
+        lines = [
+            Line(words=[Word("Wait", 1000, 1600)], start_ms=1000, end_ms=1600),
+        ]
+        overlay.set_lines(lines)
+        overlay.set_track_info("Midnight City", "M83")
+        overlay.set_playback_meta(240000, True, 90000)
+        overlay.set_state(lines[0], 1200)
+
+        canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        assert not canvas.isNull()
+        if anim_id == "minimal_subtitles":
+            assert canvas.pixelColor(640, 360).alpha() == 0
+            assert canvas.pixelColor(640, int(720 * 0.86)).alpha() > 0
+        else:
+            assert canvas.pixelColor(80, 720 - 50).alpha() > 0
+        overlay.close()
+
+
+class TestAnimatedProgressBarHelpers:
+    def test_format_time_ms(self):
+        from constellation.ui.progress_bar import AnimatedProgressBar, format_time_ms
+
+        assert format_time_ms(-500) == "0:00"
+        assert format_time_ms(0) == "0:00"
+        assert format_time_ms(62000) == "1:02"
+        assert format_time_ms(3661000) == "1:01:01"
+
+        bar = AnimatedProgressBar()
+        bar.resize(320, 18)
+        bar.set_theme_colors("#208aff", "#74a4ff", 90)
+        bar.set_playback(90000, 180000, True)
+        img = QImage(320, 18, QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        bar.render(img)
+        assert img.pixelColor(160, 9).alpha() > 0
+        bar.close()

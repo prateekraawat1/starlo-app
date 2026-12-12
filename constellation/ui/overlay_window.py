@@ -44,6 +44,7 @@ from constellation.services.lyrics_service import Line, Word
 from constellation.ui.beat_glow import BeatGlowRenderer
 from constellation.ui.beat_visualizer import BeatVisualizerRenderer
 from constellation.ui.control_pill import OverlayControlPill
+from constellation.ui.progress_bar import draw_mini_equalizer, paint_progress_with_timestamps
 from constellation.ui.themes import (
     contrast_text_color,
     draw_lyric_glyph,
@@ -103,6 +104,9 @@ class ConstellationOverlay(QWidget):
         self._artist_name: str = ""
         self._is_synced: bool = True
         self._is_instrumental: bool = False
+        self._duration_ms: int = 0
+        self._is_playing: bool = False
+        self._track_progress_ms: Optional[int] = None
         self._track_card_timer = QElapsedTimer()
 
         self._album_palette_override: Optional[Tuple[str, str, str, str]] = None
@@ -131,6 +135,7 @@ class ConstellationOverlay(QWidget):
         self._minimal_sub_font = QFont()
         self._card_title_font = QFont("Segoe UI Variable", 10, QFont.Bold)
         self._card_artist_font = QFont("Segoe UI Variable", 9, QFont.Medium)
+        self._card_time_font = QFont("Segoe UI Variable", 8, QFont.DemiBold)
         self._badge_font = QFont()
         self._sync_cached_theme()
 
@@ -249,6 +254,19 @@ class ConstellationOverlay(QWidget):
         self._is_synced = bool(is_synced)
         self._is_instrumental = bool(is_instrumental)
         self.update()
+
+    def set_playback_meta(
+        self,
+        duration_ms: int,
+        is_playing: bool,
+        track_progress_ms: Optional[int] = None,
+    ) -> None:
+        """Update track duration, playing state, and unshifted playback position."""
+        self._duration_ms = max(0, int(duration_ms))
+        self._is_playing = bool(is_playing)
+        self._track_progress_ms = (
+            max(0, int(track_progress_ms)) if track_progress_ms is not None else None
+        )
 
     def set_album_palette(self, palette: Optional[Tuple[str, str, str, str]]) -> None:
         """Temporarily override overlay colors with album palette, or pass None to restore."""
@@ -526,6 +544,7 @@ class ConstellationOverlay(QWidget):
         if not self._line or not self._line.words:
             if self._is_instrumental and not self._all_lines:
                 self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
+            self._draw_album_info_card(painter, w, h)
             return
 
         points = self._points
@@ -672,6 +691,8 @@ class ConstellationOverlay(QWidget):
                 painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 205))
                 label_rect = QRectF(point.x() - 150.0, point.y() + 8.0, 300.0, 26.0)
                 painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, word.text)
+
+        self._draw_album_info_card(painter, w, h)
 
     def _draw_constellation_fade_out(self, painter: QPainter) -> None:
         if (
@@ -998,6 +1019,8 @@ class ConstellationOverlay(QWidget):
         elif self._is_instrumental and not self._all_lines:
             self._draw_instrumental_badge(painter, w, h, center_y=h * 0.5)
 
+        self._draw_album_info_card(painter, w, h)
+
     # ------------------------------------------------------------------
     # Mode 3: Album Art Backdrop + Bottom-to-Middle Floating Kinetic Lyrics
     # ------------------------------------------------------------------
@@ -1112,19 +1135,25 @@ class ConstellationOverlay(QWidget):
         )
         painter.restore()
 
+    def _playback_bar_progress_ms(self) -> int:
+        if self._track_progress_ms is not None:
+            return self._track_progress_ms
+        return max(0, self._progress_ms)
+
     def _draw_album_info_card(self, painter: QPainter, w: int, h: int) -> None:
         if not self._settings.show_album_card or not self._track_name:
             return
 
-        card_w = min(330.0, max(210.0, w * 0.25))
-        card_h = 66.0
+        show_bar = self._settings.show_progress_bar and self._duration_ms > 0
+        card_w = min(352.0, max(230.0, w * 0.26))
+        card_h = 88.0 if show_bar else 66.0
         inset_x = max(24.0, w * 0.028)
         inset_y = max(24.0, h * 0.035)
         card_rect = QRectF(inset_x, h - card_h - inset_y, card_w, card_h)
 
         is_new_track = self._track_card_timer.isValid() and self._track_card_timer.elapsed() < 4500
         glow_frac = max(0.0, 1.0 - self._track_card_timer.elapsed() / 4500.0) if is_new_track else 0.0
-        card_alpha = 0.96 if is_new_track else 0.78
+        card_alpha = 0.96 if is_new_track else 0.84
 
         painter.save()
         painter.setOpacity(painter.opacity() * card_alpha)
@@ -1140,19 +1169,29 @@ class ConstellationOverlay(QWidget):
 
         card_path = QPainterPath()
         card_path.addRoundedRect(card_rect, 14.0, 14.0)
-        painter.fillPath(card_path, QColor(14, 17, 28, 212))
+        painter.fillPath(card_path, QColor(14, 17, 28, 218))
+
+        card_sheen = QRadialGradient(
+            QPointF(card_rect.left() + 42.0, card_rect.top() + 18.0), card_w * 0.65
+        )
+        card_sheen.setColorAt(
+            0.0,
+            QColor(self._c_primary.red(), self._c_primary.green(), self._c_primary.blue(), 34),
+        )
+        card_sheen.setColorAt(1.0, QColor(14, 17, 28, 0))
+        painter.fillPath(card_path, card_sheen)
 
         border_col = (
             QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), int(130 * glow_frac + 48))
             if glow_frac > 0.02
-            else QColor(255, 255, 255, 42)
+            else QColor(255, 255, 255, 44)
         )
         painter.setPen(QPen(border_col, 1.0))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(card_path)
 
-        thumb_size = 46.0
-        thumb_rect = QRectF(card_rect.left() + 10.0, card_rect.top() + 10.0, thumb_size, thumb_size)
+        thumb_size = 44.0
+        thumb_rect = QRectF(card_rect.left() + 11.0, card_rect.top() + 10.0, thumb_size, thumb_size)
         thumb_clip = QPainterPath()
         thumb_clip.addRoundedRect(thumb_rect, 8.0, 8.0)
         painter.save()
@@ -1167,15 +1206,29 @@ class ConstellationOverlay(QWidget):
             painter.drawPath(sparkle_star_path(thumb_rect.center(), 12.0, pinch=0.10))
         painter.restore()
 
+        eq_rect = QRectF(card_rect.right() - 25.0, card_rect.top() + 16.0, 13.0, 12.0)
+        draw_mini_equalizer(
+            painter,
+            eq_rect,
+            self._playback_bar_progress_ms(),
+            self._is_playing,
+            QColor(
+                self._c_star.red(),
+                self._c_star.green(),
+                self._c_star.blue(),
+                225 if self._is_playing else 110,
+            ),
+        )
+
         text_left = thumb_rect.right() + 12.0
-        text_w = max(40.0, card_rect.right() - text_left - 12.0)
+        text_w = max(40.0, eq_rect.left() - text_left - 8.0)
 
         painter.setFont(self._card_title_font)
         fm_title = painter.fontMetrics()
         elided_title = fm_title.elidedText(self._track_name, Qt.ElideRight, int(text_w))
         painter.setPen(QColor(246, 249, 255, 245))
         painter.drawText(
-            QRectF(text_left, card_rect.top() + 13.0, text_w, 22.0),
+            QRectF(text_left, card_rect.top() + 12.0, text_w, 20.0),
             Qt.AlignLeft | Qt.AlignVCenter,
             elided_title,
         )
@@ -1186,9 +1239,31 @@ class ConstellationOverlay(QWidget):
             elided_artist = fm_art.elidedText(self._artist_name, Qt.ElideRight, int(text_w))
             painter.setPen(QColor(self._c_line.red(), self._c_line.green(), self._c_line.blue(), 210))
             painter.drawText(
-                QRectF(text_left, card_rect.top() + 34.0, text_w, 20.0),
+                QRectF(text_left, card_rect.top() + 32.0, text_w, 18.0),
                 Qt.AlignLeft | Qt.AlignVCenter,
                 elided_artist,
+            )
+
+        if show_bar:
+            prog_rect = QRectF(
+                card_rect.left() + 11.0,
+                thumb_rect.bottom() + 8.0,
+                card_w - 22.0,
+                21.0,
+            )
+            paint_progress_with_timestamps(
+                painter,
+                prog_rect,
+                self._playback_bar_progress_ms(),
+                self._duration_ms,
+                self._is_playing,
+                self._c_primary,
+                self._c_star,
+                glow_intensity=self._settings.glow_intensity / 100.0,
+                layout="stacked",
+                timestamp_font=self._card_time_font,
+                timestamp_color=QColor(210, 224, 248, 195),
+                bar_height=3.8,
             )
 
         painter.restore()
@@ -1309,6 +1384,8 @@ class ConstellationOverlay(QWidget):
 
         self._draw_album_info_card(painter, w, h)
 
+        self._draw_album_info_card(painter, w, h)
+
     # ------------------------------------------------------------------
     # Mode 4: Karaoke Flow (Spotify / Apple Music inspired editorial lyrics)
     # ------------------------------------------------------------------
@@ -1392,7 +1469,15 @@ class ConstellationOverlay(QWidget):
         painter.drawRoundedRect(thumb_rect, 10.0, 10.0)
 
         text_x = thumb_rect.right() + 14.0
-        text_w = max(80.0, col_w - thumb_size - 20.0)
+        eq_rect = QRectF(col_left + min(col_w, 440.0) - 14.0, top_y + 10.0, 14.0, 13.0)
+        draw_mini_equalizer(
+            painter,
+            eq_rect,
+            self._playback_bar_progress_ms(),
+            self._is_playing,
+            QColor(self._c_star.red(), self._c_star.green(), self._c_star.blue(), 220 if self._is_playing else 105),
+        )
+        text_w = max(80.0, eq_rect.left() - text_x - 10.0)
         painter.setFont(self._card_title_font)
         fm_t = painter.fontMetrics()
         painter.setPen(QColor(255, 255, 255, 245))
@@ -1410,8 +1495,27 @@ class ConstellationOverlay(QWidget):
                 Qt.AlignLeft | Qt.AlignVCenter,
                 fm_a.elidedText(self._artist_name, Qt.ElideRight, int(text_w)),
             )
+
+        show_bar = self._settings.show_progress_bar and self._duration_ms > 0
+        if show_bar:
+            bar_w = min(col_w, 440.0)
+            prog_rect = QRectF(col_left, top_y + thumb_size + 10.0, bar_w, 21.0)
+            paint_progress_with_timestamps(
+                painter,
+                prog_rect,
+                self._playback_bar_progress_ms(),
+                self._duration_ms,
+                self._is_playing,
+                self._c_primary,
+                self._c_star,
+                glow_intensity=self._settings.glow_intensity / 100.0,
+                layout="stacked",
+                timestamp_font=self._card_time_font,
+                timestamp_color=QColor(224, 234, 255, 188),
+                bar_height=4.0,
+            )
         painter.restore()
-        return top_y + thumb_size + 26.0
+        return top_y + thumb_size + (48.0 if show_bar else 26.0)
 
     def _draw_karaoke_row(
         self,
@@ -1639,10 +1743,13 @@ class ConstellationOverlay(QWidget):
         sub_text = fm_sub.elidedText(next_text, Qt.ElideRight, int(max_text_w)) if next_text else ""
         sub_w = fm_sub.horizontalAdvance(sub_text) if sub_text else 0.0
 
-        capsule_w = min(max_capsule_w, max(main_w, sub_w) + pad_x * 2.0)
+        show_bar = self._settings.show_progress_bar and self._duration_ms > 0
+        min_bar_w = 240.0 if show_bar else 0.0
+        capsule_w = min(max_capsule_w, max(main_w, sub_w, min_bar_w) + pad_x * 2.0)
         main_h = fm_main.height()
         sub_h = (fm_sub.height() + 4.0) if sub_text else 0.0
-        capsule_h = pad_y * 2.0 + main_h + sub_h
+        bar_h = 18.0 if show_bar else 0.0
+        capsule_h = pad_y * 2.0 + main_h + sub_h + bar_h
 
         center_y = h * 0.86
         capsule_rect = QRectF(
@@ -1681,6 +1788,28 @@ class ConstellationOverlay(QWidget):
                 ),
                 Qt.AlignCenter,
                 sub_text,
+            )
+
+        if show_bar:
+            prog_rect = QRectF(
+                capsule_rect.left() + pad_x,
+                capsule_rect.bottom() - pad_y - 12.0,
+                capsule_w - pad_x * 2.0,
+                16.0,
+            )
+            paint_progress_with_timestamps(
+                painter,
+                prog_rect,
+                self._playback_bar_progress_ms(),
+                self._duration_ms,
+                self._is_playing,
+                self._c_primary,
+                self._c_star,
+                glow_intensity=self._settings.glow_intensity / 100.0,
+                layout="inline",
+                timestamp_font=self._card_time_font,
+                timestamp_color=QColor(210, 224, 248, 175),
+                bar_height=3.4,
             )
         painter.restore()
 

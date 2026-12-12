@@ -199,3 +199,46 @@ def test_controller_smooth_progress_slews_minor_poll_drift(
     )
     assert baseline < ctrl._smooth_progress_ms < baseline + 60.0
     ctrl.shutdown()
+
+
+def test_controller_unshifted_progress_and_playback_action_wiring(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctrl = _make_controller(qapp, tmp_path, monkeypatch)
+    ctrl.launch_overlay(
+        SpotifyCredentials("cid_123456", "sec_123456", remember_credentials=False),
+        AppearanceSettings(animation_id="kinetic_stack", lyric_offset_ms=500, auto_fade_paused_sec=0),
+    )
+
+    actions = []
+    monkeypatch.setattr(ctrl, "_on_playback_action", lambda act: actions.append(act))
+
+    ctrl._on_playback_updated(
+        PlaybackState(
+            track_id="t4",
+            track_name="Starlight",
+            artist_name="Muse",
+            duration_ms=200000,
+            progress_ms=50000,
+            is_playing=False,
+            fetched_at=0.0,
+        )
+    )
+    ctrl._tick()
+    assert ctrl._overlay._progress_ms == 50500
+    assert ctrl._overlay._track_progress_ms == 50000
+    assert ctrl._overlay._duration_ms == 200000
+    assert ctrl._control_pill._progress_ms == 50000
+    assert ctrl._control_pill._duration_ms == 200000
+    assert ctrl._playback_center._progress_ms == 50000
+    assert ctrl._playback_center._duration_ms == 200000
+
+    ctrl._control_pill._prev_btn.click()
+    ctrl._control_pill._play_pause_btn.click()
+    ctrl._control_pill._next_btn.click()
+    assert actions == ["previous", "resume", "next"]
+
+    ctrl._on_playback_command_finished("resume", True, "")
+    assert ctrl._playback_state.is_playing is True
+    assert ctrl._control_pill._play_pause_btn._kind == "pause"
+    ctrl.shutdown()

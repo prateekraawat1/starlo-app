@@ -164,6 +164,7 @@ class TestLauncherWindow:
 
         assert win.album_sync_check.isChecked() is True
         assert win.show_album_card_check.isChecked() is False
+        assert win.show_progress_bar_check.isChecked() is True
         assert win.lyric_offset_slider.value() == -250
         assert win.lyric_offset_val_lbl.text() == "-0.25s"
         assert win.lyric_offset_val_lbl.minimumWidth() >= 36
@@ -182,6 +183,7 @@ class TestLauncherWindow:
         # Modifying controls emits updated AppearanceSettings with all new fields
         win.album_sync_check.setChecked(False)
         win.show_album_card_check.setChecked(True)
+        win.show_progress_bar_check.setChecked(False)
         win.lyric_offset_slider.setValue(350)
         fade_15_idx = win.auto_fade_combo.findData(15)
         assert fade_15_idx >= 0
@@ -193,6 +195,7 @@ class TestLauncherWindow:
         latest = emitted[-1]
         assert latest.album_sync_colors is False
         assert latest.show_album_card is True
+        assert latest.show_progress_bar is False
         assert latest.lyric_offset_ms == 350
         assert win.lyric_offset_val_lbl.text() == "+0.35s"
         assert latest.auto_fade_paused_sec == 15
@@ -340,4 +343,34 @@ class TestLauncherWindow:
         monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (out_path, "JSON"))
         win.import_presets_btn.click()
         assert imported == [out_path]
+        win.close()
+
+    def test_launcher_music_controller_progress_and_transport_signals(self, qapp, tmp_path: Path):
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        events = []
+        win.prev_track_requested.connect(lambda: events.append("prev"))
+        win.play_pause_requested.connect(lambda: events.append("play_pause"))
+        win.next_track_requested.connect(lambda: events.append("next"))
+
+        assert win.now_playing_progress.isHidden()
+        assert win.play_pause_btn.isHidden()
+
+        win.set_now_playing_track("Midnight City", "M83", None)
+        win.set_playback_progress(45000, 240000, True)
+        assert not win.now_playing_progress.isHidden()
+        assert not win.play_pause_btn.isHidden()
+        assert win.play_pause_btn._kind == "pause"
+
+        win.prev_track_btn.click()
+        win.play_pause_btn.click()
+        win.next_track_btn.click()
+        assert events == ["prev", "play_pause", "next"]
+
+        win.set_now_playing_status("Waiting for Spotify playback")
+        assert win.now_playing_progress.isHidden()
+        assert win.play_pause_btn.isHidden()
         win.close()

@@ -1,18 +1,20 @@
-"""Bottom-docked frosted music controls for the lyric overlay."""
+"""Bottom-docked frosted music controller with animated progress bar for the lyric overlay."""
 from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, QRectF
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
     QImage,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
+    QRadialGradient,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,9 +28,17 @@ from PySide6.QtWidgets import (
 )
 
 from constellation.services.spotify_service import PlaybackAction
+from constellation.ui.progress_bar import (
+    AnimatedProgressBar,
+    draw_media_glyph,
+    draw_mini_equalizer,
+)
+from constellation.ui.themes import sparkle_star_path
 
 
 class _TransportButton(QPushButton):
+    """Frosted vector transport button matching Frosted Nocturne Glass."""
+
     def __init__(
         self,
         symbol: str,
@@ -38,80 +48,87 @@ class _TransportButton(QPushButton):
     ):
         super().__init__()
         self._symbol = symbol
+        self._primary = primary
+        self._accent_color = QColor("#347fe8")
+        self._hovered = False
+        self._pressed = False
         self.setFixedSize(size, size)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(accessible_name)
         self.setToolTip(accessible_name)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setObjectName("primaryTransportButton" if primary else "transportButton")
-        self.setStyleSheet(
-            """
-            QPushButton#transportButton {
-                color: #eef4ff;
-                background: rgba(255, 255, 255, 14);
-                border: 1px solid rgba(255, 255, 255, 24);
-                border-radius: 17px;
-            }
-            QPushButton#transportButton:hover {
-                background: rgba(255, 255, 255, 28);
-                border-color: rgba(255, 255, 255, 48);
-            }
-            QPushButton#transportButton:focus {
-                border: 1.5px solid #8fc1ff;
-            }
-            QPushButton#transportButton:disabled {
-                color: rgba(232, 239, 255, 80);
-                background: rgba(255, 255, 255, 8);
-                border-color: rgba(255, 255, 255, 14);
-            }
-            QPushButton#primaryTransportButton {
-                color: #ffffff;
-                background: #347fe8;
-                border: 1px solid rgba(178, 211, 255, 95);
-                border-radius: 21px;
-            }
-            QPushButton#primaryTransportButton:hover {
-                background: #438df4;
-            }
-            QPushButton#primaryTransportButton:focus {
-                border: 1.5px solid #d5e7ff;
-            }
-            QPushButton#primaryTransportButton:disabled {
-                color: rgba(255, 255, 255, 100);
-                background: rgba(52, 127, 232, 90);
-                border-color: rgba(178, 211, 255, 35);
-            }
-            """
-        )
+        self.setFlat(True)
+        self.setStyleSheet("QPushButton { background: transparent; border: none; padding: 0; }")
 
-    def paintEvent(self, event) -> None:
-        super().paintEvent(event)
+    def set_accent_color(self, color: QColor) -> None:
+        self._accent_color = QColor(color)
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        self._pressed = True
+        self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._pressed = False
+        self.update()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        color = QColor("#ffffff")
-        if not self.isEnabled():
-            color.setAlpha(100)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(color)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+        radius = rect.height() * 0.5
 
-        cx = self.width() / 2
-        cy = self.height() / 2
-        if self._symbol in ("previous", "next", "play"):
-            direction = -1 if self._symbol == "previous" else 1
-            tip_x = cx + direction * 6
-            back_x = cx - direction * 4
-            path = QPainterPath()
-            path.moveTo(tip_x, cy)
-            path.lineTo(back_x, cy - 7)
-            path.lineTo(back_x, cy + 7)
-            path.closeSubpath()
-            painter.drawPath(path)
-            if self._symbol in ("previous", "next"):
-                bar_x = cx + (7 if direction < 0 else -7)
-                painter.drawRoundedRect(QRectF(bar_x - 1.5, cy - 7, 3, 14), 1.5, 1.5)
-        elif self._symbol == "pause":
-            painter.drawRoundedRect(QRectF(cx - 5, cy - 7, 3.5, 14), 1.5, 1.5)
-            painter.drawRoundedRect(QRectF(cx + 1.5, cy - 7, 3.5, 14), 1.5, 1.5)
+        if self._primary:
+            if not self.isEnabled():
+                bg = QColor(self._accent_color)
+                bg.setAlpha(90)
+                border = QColor(178, 211, 255, 40)
+            else:
+                if self._pressed:
+                    bg = self._accent_color.darker(118)
+                elif self._hovered:
+                    bg = self._accent_color.lighter(114)
+                else:
+                    bg = QColor(self._accent_color)
+                bg.setAlpha(228)
+                border = QColor(255, 255, 255, 110 if self._hovered else 72)
+        else:
+            if not self.isEnabled():
+                bg = QColor(255, 255, 255, 8)
+                border = QColor(255, 255, 255, 14)
+            elif self._pressed:
+                bg = QColor(255, 255, 255, 52)
+                border = QColor(255, 255, 255, 72)
+            elif self._hovered:
+                bg = QColor(255, 255, 255, 34)
+                border = QColor(255, 255, 255, 54)
+            else:
+                bg = QColor(255, 255, 255, 16)
+                border = QColor(255, 255, 255, 26)
+
+        if self.hasFocus():
+            border = QColor("#8fc1ff")
+
+        painter.setPen(QPen(border, 1.3 if self.hasFocus() else 1.0))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        icon_col = QColor(255, 255, 255, 245 if self.isEnabled() else 100)
+        glyph_kind = "prev" if self._symbol == "previous" else self._symbol
+        glyph_size = rect.height() * (0.48 if self._primary else 0.44)
+        draw_media_glyph(painter, glyph_kind, rect.center(), glyph_size, icon_col)
 
 
 class _AlbumArtwork(QWidget):
@@ -120,17 +137,24 @@ class _AlbumArtwork(QWidget):
         self.setFixedSize(46, 46)
         self.setAccessibleName("Album artwork")
         self._image: Optional[QImage] = None
+        self._primary_color = QColor("#208aff")
 
     def set_image(self, image: Optional[QImage]) -> None:
         self._image = image if image is not None and not image.isNull() else None
         self.update()
 
+    def set_primary_color(self, color: QColor) -> None:
+        self._primary_color = QColor(color)
+        self.update()
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect())
         clip = QPainterPath()
-        clip.addRoundedRect(rect, 9, 9)
+        clip.addRoundedRect(rect, 9.0, 9.0)
+
+        painter.save()
         painter.setClipPath(clip)
         if self._image is not None:
             pixmap = QPixmap.fromImage(self._image).scaled(
@@ -138,6 +162,7 @@ class _AlbumArtwork(QWidget):
             )
             source_x = (pixmap.width() - self.width()) // 2
             source_y = (pixmap.height() - self.height()) // 2
+            painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
             painter.drawPixmap(
                 self.rect(),
                 pixmap,
@@ -148,27 +173,55 @@ class _AlbumArtwork(QWidget):
                     -source_y,
                 ),
             )
-            return
+        else:
+            painter.fillPath(
+                clip,
+                QColor(
+                    max(24, self._primary_color.red() // 2),
+                    max(30, self._primary_color.green() // 2),
+                    max(48, self._primary_color.blue() // 2),
+                    220,
+                ),
+            )
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(235, 245, 255, 225))
+            painter.drawPath(sparkle_star_path(rect.center(), 11.5, pinch=0.10))
+        painter.restore()
 
-        painter.fillPath(clip, QColor(35, 44, 64))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#9ec5ff"))
-        cx, cy = self.width() / 2, self.height() / 2
-        sparkle = QPainterPath()
-        sparkle.moveTo(cx, cy - 11)
-        sparkle.lineTo(cx + 3, cy - 3)
-        sparkle.lineTo(cx + 11, cy)
-        sparkle.lineTo(cx + 3, cy + 3)
-        sparkle.lineTo(cx, cy + 11)
-        sparkle.lineTo(cx - 3, cy + 3)
-        sparkle.lineTo(cx - 11, cy)
-        sparkle.lineTo(cx - 3, cy - 3)
-        sparkle.closeSubpath()
-        painter.drawPath(sparkle)
+        painter.setPen(QPen(QColor(255, 255, 255, 52), 1.0))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 9.0, 9.0)
+
+
+class _EqualizerBadge(QWidget):
+    """Compact animated 3-bar equalizer indicator."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setFixedSize(14, 12)
+        self._progress_ms = 0
+        self._is_playing = False
+        self._color = QColor("#74a4ff")
+
+    def set_state(self, progress_ms: int, is_playing: bool, color: QColor) -> None:
+        self._progress_ms = progress_ms
+        self._is_playing = is_playing
+        self._color = QColor(color)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        col = QColor(self._color)
+        col.setAlpha(225 if self._is_playing else 105)
+        draw_mini_equalizer(painter, QRectF(self.rect()), self._progress_ms, self._is_playing, col)
 
 
 class PlaybackControlCenter(QWidget):
-    """Compact boxed playback center positioned at the bottom of the target display."""
+    """Compact frosted playback center with animated song progress positioned at screen bottom."""
+
+    _BASE_WIDTH = 448
+    _COMPACT_HEIGHT = 78
+    _EXPANDED_HEIGHT = 102
 
     def __init__(
         self,
@@ -183,23 +236,38 @@ class PlaybackControlCenter(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAccessibleName("Spotify playback control center")
-        self.setFixedSize(416, 78)
+        self.setFixedSize(self._BASE_WIDTH, self._COMPACT_HEIGHT)
 
         self._target_screen_index = 0
         self._current_animation_id = current_animation_id
         self._is_playing: Optional[bool] = None
         self._busy = False
+        self._show_progress_bar = True
+        self._progress_ms = 0
+        self._duration_ms = 0
+        self._primary_color = QColor("#208aff")
+        self._secondary_color = QColor("#2e36ff")
+        self._accent_color = QColor("#74a4ff")
+        self._glow_intensity = 0.85
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(13, 10, 13, 10)
+        root.setSpacing(6)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(10)
 
         self._artwork = _AlbumArtwork()
-        layout.addWidget(self._artwork)
+        top_row.addWidget(self._artwork)
 
         details = QVBoxLayout()
         details.setContentsMargins(0, 0, 0, 0)
-        details.setSpacing(3)
+        details.setSpacing(2)
+
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(6)
 
         title_font = QFont()
         title_font.setFamilies(["Segoe UI Variable", "Segoe UI", "sans-serif"])
@@ -209,7 +277,14 @@ class PlaybackControlCenter(QWidget):
         self._track_label.setAccessibleName("Track title")
         self._track_label.setFont(title_font)
         self._track_label.setStyleSheet("color: #f3f6ff; background: transparent;")
-        self._track_label.setFixedWidth(164)
+        self._track_label.setFixedWidth(174)
+
+        self._eq_badge = _EqualizerBadge(self)
+        self._eq_badge.hide()
+
+        title_row.addWidget(self._track_label)
+        title_row.addWidget(self._eq_badge)
+        title_row.addStretch(1)
 
         artist_font = QFont()
         artist_font.setFamilies(["Segoe UI Variable", "Segoe UI", "sans-serif"])
@@ -219,17 +294,17 @@ class PlaybackControlCenter(QWidget):
         self._artist_label.setAccessibleName("Artist")
         self._artist_label.setFont(artist_font)
         self._artist_label.setStyleSheet("color: #b7c1d5; background: transparent;")
-        self._artist_label.setFixedWidth(164)
+        self._artist_label.setFixedWidth(194)
 
-        details.addWidget(self._track_label)
+        details.addLayout(title_row)
         details.addWidget(self._artist_label)
-        layout.addLayout(details)
+        top_row.addLayout(details, 1)
 
         divider = QFrame()
         divider.setFrameShape(QFrame.VLine)
         divider.setFixedHeight(34)
         divider.setStyleSheet("color: rgba(255, 255, 255, 28);")
-        layout.addWidget(divider)
+        top_row.addWidget(divider)
 
         controls = QHBoxLayout()
         controls.setContentsMargins(0, 0, 0, 0)
@@ -250,10 +325,57 @@ class PlaybackControlCenter(QWidget):
         controls.addWidget(self._previous_btn)
         controls.addWidget(self._toggle_playback_btn)
         controls.addWidget(self._next_btn)
-        layout.addLayout(controls)
+        top_row.addLayout(controls)
+
+        root.addLayout(top_row)
+
+        self._progress_bar = AnimatedProgressBar(self)
+        self._progress_bar.hide()
+        root.addWidget(self._progress_bar)
 
         self._sync_controls()
         self._reposition()
+
+    def set_theme_colors(
+        self,
+        primary_hex: str,
+        secondary_hex: str,
+        star_hex: str,
+        glow_intensity: int = 85,
+        show_progress_bar: bool = True,
+    ) -> None:
+        self._primary_color = QColor(primary_hex)
+        self._secondary_color = QColor(secondary_hex)
+        self._accent_color = QColor(star_hex)
+        self._glow_intensity = max(0.2, min(1.0, glow_intensity / 100.0))
+        self._show_progress_bar = bool(show_progress_bar)
+        self._toggle_playback_btn.set_accent_color(self._primary_color)
+        self._artwork.set_primary_color(self._primary_color)
+        self._progress_bar.set_theme_colors(primary_hex, star_hex, glow_intensity)
+        self._sync_progress_visibility()
+        self.update()
+
+    def set_playback_progress(
+        self, progress_ms: int, duration_ms: int, is_playing: bool
+    ) -> None:
+        self._progress_ms = max(0, int(progress_ms))
+        self._duration_ms = max(0, int(duration_ms))
+        self._progress_bar.set_playback(self._progress_ms, self._duration_ms, is_playing)
+        self._eq_badge.set_state(self._progress_ms, bool(is_playing), self._accent_color)
+        self._sync_progress_visibility()
+
+    def _sync_progress_visibility(self) -> None:
+        has_track = self._duration_ms > 0 and self._is_playing is not None
+        show_bar = self._show_progress_bar and has_track
+        if (not self._progress_bar.isHidden()) != show_bar:
+            self._progress_bar.setVisible(show_bar)
+            target_h = self._EXPANDED_HEIGHT if show_bar else self._COMPACT_HEIGHT
+            if self.height() != target_h:
+                self.setFixedSize(self._BASE_WIDTH, target_h)
+                self._reposition()
+        show_eq = has_track
+        if (not self._eq_badge.isHidden()) != show_eq:
+            self._eq_badge.setVisible(show_eq)
 
     def set_playback_info(
         self,
@@ -284,6 +406,7 @@ class PlaybackControlCenter(QWidget):
             self._toggle_playback_btn.setToolTip("Resume playback")
         self._toggle_playback_btn.update()
         self._sync_controls()
+        self._sync_progress_visibility()
 
     def set_album_art(self, image: Optional[QImage]) -> None:
         self._artwork.set_image(image)
@@ -329,10 +452,33 @@ class PlaybackControlCenter(QWidget):
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
-        path.addRoundedRect(rect, 16, 16)
-        painter.fillPath(path, QColor(17, 21, 33, 242))
-        painter.setPen(QPen(QColor(255, 255, 255, 42), 1))
+        path.addRoundedRect(rect, 16.0, 16.0)
+
+        shell_grad = QLinearGradient(0.0, 0.0, 0.0, float(self.height()))
+        shell_grad.setColorAt(0.0, QColor(23, 27, 42, 240))
+        shell_grad.setColorAt(1.0, QColor(14, 17, 28, 246))
+        painter.fillPath(path, shell_grad)
+
+        if self._is_playing:
+            sheen = QRadialGradient(rect.left() + 56.0, rect.top(), rect.width() * 0.6)
+            sheen.setColorAt(
+                0.0,
+                QColor(
+                    self._primary_color.red(),
+                    self._primary_color.green(),
+                    self._primary_color.blue(),
+                    int(44 * self._glow_intensity),
+                ),
+            )
+            sheen.setColorAt(1.0, QColor(14, 17, 28, 0))
+            painter.fillPath(path, sheen)
+
+        border_grad = QLinearGradient(0.0, 0.0, 0.0, float(self.height()))
+        border_grad.setColorAt(0.0, QColor(255, 255, 255, 52))
+        border_grad.setColorAt(1.0, QColor(255, 255, 255, 24))
+        painter.setPen(QPen(border_grad, 1.0))
+        painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)

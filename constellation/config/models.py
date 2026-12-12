@@ -167,6 +167,7 @@ class AppearanceSettings:
     auto_fade_paused_sec: int = 30      # 0 (off) | 15 | 30 | 60 (clamped 0..120)
     lyric_offset_ms: int = 0            # -2000..+2000
     show_album_card: bool = True
+    show_progress_bar: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -200,4 +201,5 @@ class AppearanceSettings:
             ),
             lyric_offset_ms=_clamped_int(data.get("lyric_offset_ms"), -2000, 2000, defaults.lyric_offset_ms),
             show_album_card=bool(data.get("show_album_card", defaults.show_album_card)),
+            show_progress_bar=bool(data.get("show_progress_bar", defaults.show_progress_bar)),
         )

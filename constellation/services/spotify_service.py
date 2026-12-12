@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -334,6 +335,7 @@ class PlaybackSyncWorker(QThread):
         self._lyrics = lyrics_service
         self._poll_ms = poll_ms
         self._running = True
+        self._wake_event = threading.Event()
         self._last_track_id: Optional[str] = None
         self._last_status_suffix: str = ""
         self._art_cache: OrderedDict[str, QImage] = OrderedDict()
@@ -348,9 +350,14 @@ class PlaybackSyncWorker(QThread):
             return " (Plain Lyrics)"
         return ""
 
+    def request_immediate_poll(self) -> None:
+        """Wake the worker early so track/playback changes appear promptly."""
+        self._wake_event.set()
+
     def stop(self):
         self._running = False
         self.requestInterruption()
+        self._wake_event.set()
 
     def _fetch_album_art(self, url: str) -> Optional[QImage]:
         if not validate_album_art_url(url):
@@ -441,9 +448,6 @@ class PlaybackSyncWorker(QThread):
                     sanitize_spotify_error(exc, self._creds.client_secret)
                 )
 
-            # Sleep in small chunks so stop() responds promptly.
-            remaining = self._poll_ms
-            while remaining > 0 and self._running and not self.isInterruptionRequested():
-                step = min(150, remaining)
-                self.msleep(step)
-                remaining -= step
+            # Wait until next poll interval or early wake (stop / media action).
+            self._wake_event.wait(timeout=max(0.05, self._poll_ms / 1000.0))
+            self._wake_event.clear()

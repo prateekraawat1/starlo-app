@@ -40,6 +40,7 @@ from constellation.config.models import (
     validate_redirect_uri,
 )
 from constellation.services.spotify_service import ConnectionVerifyWorker, SpotifyClient
+from constellation.ui.progress_bar import AnimatedProgressBar, MediaIconButton
 from constellation.ui.styles import LAUNCHER_STYLESHEET
 from constellation.ui.themes import (
     ANIMATION_BY_ID,
@@ -156,6 +157,9 @@ class LauncherWindow(QWidget):
     delete_custom_preset_requested = Signal(str)    # preset_id
     export_themes_requested = Signal(str)           # file_path
     import_themes_requested = Signal(str)           # file_path
+    prev_track_requested = Signal()
+    play_pause_requested = Signal()
+    next_track_requested = Signal()
 
     def __init__(
         self,
@@ -188,6 +192,7 @@ class LauncherWindow(QWidget):
         outer.setSizeConstraint(QLayout.SetFixedSize)
 
         self.shell = GlassShell()
+        self.shell.setFixedWidth(676)
         shadow = QGraphicsDropShadowEffect(self.shell)
         shadow.setBlurRadius(38)
         shadow.setOffset(0, 12)
@@ -275,10 +280,16 @@ class LauncherWindow(QWidget):
         root.addLayout(actions)
 
         footer_box = QVBoxLayout()
-        footer_box.setSpacing(4)
+        footer_box.setSpacing(6)
+
+        self.now_playing_card = QFrame()
+        self.now_playing_card.setObjectName("NowPlayingCard")
+        np_layout = QVBoxLayout(self.now_playing_card)
+        np_layout.setContentsMargins(12, 8, 12, 8)
+        np_layout.setSpacing(6)
 
         now_playing_row = QHBoxLayout()
-        now_playing_row.setSpacing(8)
+        now_playing_row.setSpacing(10)
         now_playing_row.setAlignment(Qt.AlignCenter)
 
         self.now_playing_art_label = QLabel()
@@ -293,11 +304,39 @@ class LauncherWindow(QWidget):
         self.now_playing_label.setObjectName("FooterHint")
         self.now_playing_label.setAlignment(Qt.AlignCenter)
         self.now_playing_label.setWordWrap(True)
-        self.now_playing_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        self.now_playing_label.setMinimumWidth(80)
+        self.now_playing_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+        self.prev_track_btn = MediaIconButton("prev", diameter=24, emphasized=False)
+        self.prev_track_btn.setToolTip("Previous track")
+        self.prev_track_btn.setAccessibleName("Previous track")
+        self.prev_track_btn.clicked.connect(self.prev_track_requested.emit)
+        self.prev_track_btn.hide()
+
+        self.play_pause_btn = MediaIconButton("play", diameter=28, emphasized=True)
+        self.play_pause_btn.setToolTip("Play / Pause")
+        self.play_pause_btn.setAccessibleName("Play or pause playback")
+        self.play_pause_btn.clicked.connect(self.play_pause_requested.emit)
+        self.play_pause_btn.hide()
+
+        self.next_track_btn = MediaIconButton("next", diameter=24, emphasized=False)
+        self.next_track_btn.setToolTip("Next track")
+        self.next_track_btn.setAccessibleName("Next track")
+        self.next_track_btn.clicked.connect(self.next_track_requested.emit)
+        self.next_track_btn.hide()
 
         now_playing_row.addWidget(self.now_playing_art_label)
-        now_playing_row.addWidget(self.now_playing_label)
-        footer_box.addLayout(now_playing_row)
+        now_playing_row.addWidget(self.now_playing_label, 1)
+        now_playing_row.addWidget(self.prev_track_btn)
+        now_playing_row.addWidget(self.play_pause_btn)
+        now_playing_row.addWidget(self.next_track_btn)
+        np_layout.addLayout(now_playing_row)
+
+        self.now_playing_progress = AnimatedProgressBar()
+        self.now_playing_progress.hide()
+        np_layout.addWidget(self.now_playing_progress)
+
+        footer_box.addWidget(self.now_playing_card)
 
         if sys.platform == "win32":
             hotkey_hint = "Hotkeys: Ctrl+Shift+V toggle overlay · Ctrl+Shift+M cycle style"
@@ -747,8 +786,18 @@ class LauncherWindow(QWidget):
         self.show_album_card_check.setCursor(Qt.PointingHandCursor)
         self.show_album_card_check.toggled.connect(self._on_customization_modified)
 
+        self.show_progress_bar_check = QCheckBox("Show song progress bar")
+        self.show_progress_bar_check.setObjectName("GlassCheck")
+        self.show_progress_bar_check.setAccessibleName("Show song progress bar")
+        self.show_progress_bar_check.setToolTip(
+            "Display the animated song progress bar on the overlay and controller"
+        )
+        self.show_progress_bar_check.setCursor(Qt.PointingHandCursor)
+        self.show_progress_bar_check.toggled.connect(self._on_customization_modified)
+
         toggles_row.addWidget(self.album_sync_check)
         toggles_row.addWidget(self.show_album_card_check)
+        toggles_row.addWidget(self.show_progress_bar_check)
         toggles_row.addStretch(1)
         anim_grid.addLayout(toggles_row, 6, 0, 1, 4)
 
@@ -890,6 +939,14 @@ class LauncherWindow(QWidget):
 
         self.album_sync_check.setChecked(settings.album_sync_colors)
         self.show_album_card_check.setChecked(settings.show_album_card)
+        self.show_progress_bar_check.setChecked(settings.show_progress_bar)
+
+        self.now_playing_progress.set_theme_colors(
+            settings.border_primary_hex,
+            settings.star_color_hex,
+            settings.glow_intensity,
+        )
+        self.play_pause_btn.set_accent_color(QColor(settings.border_primary_hex))
 
         self.preview_widget.set_settings(settings)
         self._update_style_summary(settings)
@@ -992,6 +1049,7 @@ class LauncherWindow(QWidget):
             auto_fade_paused_sec=fade_data if fade_data is not None else 30,
             lyric_offset_ms=self.lyric_offset_slider.value(),
             show_album_card=self.show_album_card_check.isChecked(),
+            show_progress_bar=self.show_progress_bar_check.isChecked(),
         )
 
     def _apply_preset(self, preset_id: str) -> None:
@@ -1089,6 +1147,12 @@ class LauncherWindow(QWidget):
             line_color_hex=self.line_swatch.color_hex(),
         )
         self._settings = updated
+        self.now_playing_progress.set_theme_colors(
+            updated.border_primary_hex,
+            updated.star_color_hex,
+            updated.glow_intensity,
+        )
+        self.play_pause_btn.set_accent_color(QColor(updated.border_primary_hex))
         self.preview_widget.set_settings(updated)
         self._update_style_summary(updated)
         self.settings_changed.emit(updated)
@@ -1101,7 +1165,9 @@ class LauncherWindow(QWidget):
     def set_now_playing_status(self, text: str) -> None:
         self.now_playing_art_label.clear()
         self.now_playing_art_label.hide()
+        self.now_playing_label.setAlignment(Qt.AlignCenter)
         self.now_playing_label.setText(text)
+        self.set_playback_progress(0, 0, False, show_controls=False)
 
     def set_now_playing_track(
         self, track_name: str, artist_name: str, art: Optional[QImage] = None
@@ -1122,6 +1188,33 @@ class LauncherWindow(QWidget):
         else:
             self.now_playing_art_label.clear()
             self.now_playing_art_label.hide()
+        self.now_playing_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+    def set_playback_progress(
+        self,
+        progress_ms: int,
+        duration_ms: int,
+        is_playing: bool,
+        show_controls: bool = True,
+    ) -> None:
+        """Update the launcher footer music controller and animated song progress bar."""
+        has_track = show_controls and duration_ms > 0
+        for btn in (self.prev_track_btn, self.play_pause_btn, self.next_track_btn):
+            if (not btn.isHidden()) != has_track:
+                btn.setVisible(has_track)
+
+        self.play_pause_btn.set_playing(is_playing)
+        self.play_pause_btn.setToolTip("Pause" if is_playing else "Play")
+        self.play_pause_btn.setAccessibleName(
+            "Pause playback" if is_playing else "Resume playback"
+        )
+
+        show_bar = has_track and self._settings.show_progress_bar
+        vis_changed = (not self.now_playing_progress.isHidden()) != show_bar
+        self.now_playing_progress.set_playback(progress_ms, duration_ms, is_playing)
+        if vis_changed:
+            self.now_playing_progress.setVisible(show_bar)
+            self._sync_stack_height()
 
     def _set_status_pill(self, text: str, connected: bool, tone: str = "neutral") -> None:
         self.status_pill.setText(text)
