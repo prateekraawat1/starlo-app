@@ -43,7 +43,7 @@ Blurred album artwork backdrop with moody vignette and bottom-to-center floating
 
 If you don't want to install Python, download **`Verse.exe`** from the [latest GitHub Release](https://github.com/prateekraawat1/verse-app/releases). No Python installation or installer is needed. On first launch, connect Verse to Spotify using your own Spotify Client ID and Client Secret as described above.
 
-Verse is not currently code-signed, so Windows may show a SmartScreen warning. Only download the executable from the project's GitHub Releases page.
+Verse uses the [SignPath Foundation](https://signpath.org) for open-source Windows code signing (see the [Code Signing Policy](#code-signing-policy) below). Each GitHub Release also includes a `Verse.exe.sha256` checksum—only download executables from the project's official GitHub Releases page.
 
 ## Features & Architecture
 
@@ -78,3 +78,17 @@ git push origin v1.0.1
 ```
 
 The workflow runs the test suite, builds `Verse.exe` on Windows using `Verse.spec`, and publishes the executable and its SHA-256 checksum to a GitHub Release with generated release notes.
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Scope:** Code signing applies only to official release binaries (`Verse.exe`) built from tagged releases via this repository's GitHub Actions workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)).
+- **Team Roles:**
+  - **Authors:** [`@prateekraawat1`](https://github.com/prateekraawat1) (and contributors whose pull requests are reviewed and merged into the repository)
+  - **Reviewers:** [`@prateekraawat1`](https://github.com/prateekraawat1)
+  - **Approvers:** [`@prateekraawat1`](https://github.com/prateekraawat1)
+
+## Privacy Policy
+
+Verse does not collect telemetry, analytics, or crash reports. Details on Spotify Web API authentication, `lrclib.net` lyrics requests, and local `%APPDATA%\Verse` storage are documented in [PRIVACY.md](PRIVACY.md).
