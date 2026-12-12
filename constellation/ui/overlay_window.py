@@ -47,6 +47,7 @@ from constellation.ui.control_pill import OverlayControlPill
 from constellation.ui.themes import (
     contrast_text_color,
     draw_lyric_glyph,
+    match_word_emoji,
     match_word_glyph,
     sparkle_star_path,
 )
@@ -671,27 +672,55 @@ class ConstellationOverlay(QWidget):
         ):
             return
         handoff_ms = self._progress_ms - self._prev_line_fade_start_ms
-        if not (0 <= handoff_ms < 250):
+        glow_alpha = self._last_word_glow_alpha(handoff_ms)
+        if not (0 <= handoff_ms < 250) and glow_alpha <= 0.0:
             return
 
-        fade_alpha = max(0.0, 1.0 - (handoff_ms / 250.0))
         c_star = self._c_star
         c_line = self._c_line
-        painter.save()
-        painter.setOpacity(painter.opacity() * fade_alpha)
-        painter.setPen(QPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 150), 1.0))
-        for i in range(len(self._prev_points) - 1):
-            painter.drawLine(self._prev_points[i], self._prev_points[i + 1])
+        if 0 <= handoff_ms < 250:
+            fade_alpha = max(0.0, 1.0 - (handoff_ms / 250.0))
+            painter.save()
+            painter.setOpacity(painter.opacity() * fade_alpha)
+            painter.setPen(QPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 150), 1.0))
+            for i in range(len(self._prev_points) - 1):
+                painter.drawLine(self._prev_points[i], self._prev_points[i + 1])
 
-        painter.setFont(self._past_font)
-        for word, point in zip(self._prev_line.words, self._prev_points):
+            painter.setFont(self._past_font)
+            for word, point in zip(self._prev_line.words, self._prev_points):
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(c_star.red(), c_star.green(), c_star.blue(), 190))
+                painter.drawPath(sparkle_star_path(point, 6.2, pinch=0.08))
+                painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 180))
+                label_rect = QRectF(point.x() - 140.0, point.y() + 8.0, 280.0, 24.0)
+                painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, word.text)
+            painter.restore()
+
+        if glow_alpha > 0.0:
+            point = self._prev_points[-1]
+            glow_radius = 30.0 * self._font_scale_multiplier()
+            halo = QRadialGradient(point, glow_radius)
+            halo.setColorAt(
+                0.0,
+                QColor(c_star.red(), c_star.green(), c_star.blue(), int(90 * glow_alpha)),
+            )
+            halo.setColorAt(
+                0.48,
+                QColor(c_star.red(), c_star.green(), c_star.blue(), int(38 * glow_alpha)),
+            )
+            halo.setColorAt(1.0, QColor(c_star.red(), c_star.green(), c_star.blue(), 0))
+            painter.save()
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(c_star.red(), c_star.green(), c_star.blue(), 190))
-            painter.drawPath(sparkle_star_path(point, 6.2, pinch=0.08))
-            painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 180))
-            label_rect = QRectF(point.x() - 140.0, point.y() + 8.0, 280.0, 24.0)
-            painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, word.text)
-        painter.restore()
+            painter.setBrush(halo)
+            painter.drawEllipse(point, glow_radius, glow_radius)
+            painter.restore()
+
+    @staticmethod
+    def _last_word_glow_alpha(handoff_ms: int) -> float:
+        if handoff_ms < 0 or handoff_ms >= 520:
+            return 0.0
+        remaining = 1.0 - handoff_ms / 520.0
+        return remaining * remaining
 
     # ------------------------------------------------------------------
     # Mode 2 & 3 Shared Kinetic Stacked Typography
@@ -746,7 +775,21 @@ class ConstellationOverlay(QWidget):
         base_unit = min(self.width(), self.height()) * 0.072 * font_mult
 
         row_specs: List[
-            Tuple[str, float, float, int, Optional[str], QFont, QFontMetricsF, float, bool, bool, bool, int]
+            Tuple[
+                str,
+                float,
+                float,
+                int,
+                Optional[str],
+                Optional[str],
+                QFont,
+                QFontMetricsF,
+                float,
+                bool,
+                bool,
+                bool,
+                int,
+            ]
         ] = []
         total_height = 0.0
 
@@ -772,12 +815,17 @@ class ConstellationOverlay(QWidget):
             word_seed = sum(ord(c) for c in row_text) + r_idx * 17
             tilt = -2.4 if is_pill else ((word_seed % 11) - 5.5) * 0.45
 
+            emoji: Optional[str] = None
             glyph: Optional[str] = None
             for w in row:
-                g = match_word_glyph(w.text)
-                if g:
-                    glyph = g
+                emoji = match_word_emoji(w.text)
+                if emoji:
                     break
+            if not emoji:
+                for w in row:
+                    glyph = match_word_glyph(w.text)
+                    if glyph:
+                        break
 
             elapsed_ms = max(0, self._progress_ms - row_start)
             pop_t = min(1.0, elapsed_ms / 180.0) if progressive else 1.0
@@ -788,7 +836,21 @@ class ConstellationOverlay(QWidget):
             row_h = fm.height() * (1.04 if is_pill else 0.94)
             total_height += row_h
             row_specs.append(
-                (row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill, elapsed_ms)
+                (
+                    row_text,
+                    tilt,
+                    local_scale,
+                    pt_size,
+                    glyph,
+                    emoji,
+                    font,
+                    fm,
+                    row_h,
+                    is_hero,
+                    is_active,
+                    is_pill,
+                    elapsed_ms,
+                )
             )
 
         if not row_specs:
@@ -798,11 +860,26 @@ class ConstellationOverlay(QWidget):
         painter.save()
         painter.setOpacity(painter.opacity() * max(0.0, min(1.0, global_alpha)))
 
-        for row_text, tilt, local_scale, pt_size, glyph, font, fm, row_h, is_hero, is_active, is_pill, elapsed_ms in row_specs:
+        for (
+            row_text,
+            tilt,
+            local_scale,
+            pt_size,
+            glyph,
+            emoji,
+            font,
+            fm,
+            row_h,
+            is_hero,
+            is_active,
+            is_pill,
+            elapsed_ms,
+        ) in row_specs:
             text_w = fm.horizontalAdvance(row_text)
-            icon_size = pt_size * 0.88 if glyph else 0.0
-            icon_gap = pt_size * 0.28 if glyph else 0.0
-            total_row_w = text_w + (icon_gap + icon_size if glyph else 0.0)
+            has_badge = bool(glyph or emoji)
+            icon_size = pt_size * 0.88 if has_badge else 0.0
+            icon_gap = pt_size * 0.28 if has_badge else 0.0
+            total_row_w = text_w + (icon_gap + icon_size if has_badge else 0.0)
 
             row_center = QPointF(center_pos.x(), y_cursor + row_h * 0.5)
             y_cursor += row_h
@@ -847,7 +924,7 @@ class ConstellationOverlay(QWidget):
                 painter.fillPath(text_path, fill_col)
                 painter.restore()
 
-            if glyph:
+            if has_badge:
                 glyph_x = text_left + text_w + (pt_size * 0.38 if is_pill else icon_gap) + icon_size * 0.5
                 glyph_center = QPointF(glyph_x, -fm.height() * 0.04)
                 glyph_t = min(1.0, elapsed_ms / 240.0) if progressive else 1.0
@@ -858,14 +935,24 @@ class ConstellationOverlay(QWidget):
                 painter.translate(glyph_center)
                 painter.scale(glyph_scale, glyph_scale)
                 painter.setOpacity(painter.opacity() * glyph_alpha)
-                draw_lyric_glyph(
-                    painter,
-                    glyph,
-                    QPointF(0.0, 0.0),
-                    icon_size,
-                    accent,
-                    tilt_deg=-tilt * 0.5,
-                )
+                if emoji:
+                    emoji_font = QFont("Segoe UI Emoji", max(10, int(round(icon_size * 0.72))))
+                    painter.setFont(emoji_font)
+                    painter.setPen(Qt.white)
+                    painter.drawText(
+                        QRectF(-icon_size, -icon_size, icon_size * 2.0, icon_size * 2.0),
+                        Qt.AlignCenter,
+                        emoji,
+                    )
+                elif glyph:
+                    draw_lyric_glyph(
+                        painter,
+                        glyph,
+                        QPointF(0.0, 0.0),
+                        icon_size,
+                        accent,
+                        tilt_deg=-tilt * 0.5,
+                    )
                 painter.restore()
 
             painter.restore()

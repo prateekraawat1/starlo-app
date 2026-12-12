@@ -256,6 +256,23 @@ _GLYPH_KEYWORDS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("king", "queen", "crown", "gold", "golden", "royal", "throne"), "crown"),
 )
 
+_EMOJI_KEYWORDS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+    (("eye", "eyes", "look", "looks", "watch", "watching", "see", "seen"), "👀"),
+    (("love", "loves", "loved", "loving", "heart", "hearts"), "❤️"),
+    (("fire", "flame", "flames", "burn", "burning", "hot", "heat", "lit", "blaze"), "🔥"),
+    (("cry", "crying", "tear", "tears", "sad", "lonely", "miss", "missing"), "😭"),
+    (("kiss", "kisses", "kissing"), "💋"),
+    (("laugh", "laughs", "laughing", "funny", "haha", "hahaha", "lol"), "😂"),
+    (("dead", "death", "die", "dies", "dying", "kill", "killed"), "💀"),
+    (("party", "dance", "dancing", "club", "disco"), "🪩"),
+    (("king", "queen", "crown", "slay", "royal"), "👑"),
+    (("cash", "money", "rich", "paid", "dollar", "dollars"), "💸"),
+    (("angel", "angels", "heaven", "halo"), "😇"),
+    (("sun", "sunny", "sunshine", "summer"), "☀️"),
+    (("song", "music", "sing", "melody", "beat", "rhythm"), "🎶"),
+    (("star", "stars", "shine", "sparkle", "magic"), "✨"),
+)
+
 
 def match_word_glyph(word_text: str) -> Optional[str]:
     """Return a matching vector badge name for common evocative lyric words."""
@@ -265,6 +282,17 @@ def match_word_glyph(word_text: str) -> Optional[str]:
     for keywords, glyph in _GLYPH_KEYWORDS:
         if clean in keywords:
             return glyph
+    return None
+
+
+def match_word_emoji(word_text: str) -> Optional[str]:
+    """Return a matching emoji accent for selected lyric words."""
+    clean = "".join(ch for ch in word_text.lower() if ch.isalpha())
+    if not clean:
+        return None
+    for keywords, emoji in _EMOJI_KEYWORDS:
+        if clean in keywords:
+            return emoji
     return None
 
 

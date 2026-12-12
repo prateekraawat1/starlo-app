@@ -57,7 +57,7 @@ GitHub Actions; standalone macOS app packaging is not provided.
 
 If you don't want to install Python, download **`Starlo.exe`** from the [latest GitHub Release](https://github.com/prateekraawat1/starlo-app/releases). No Python installation or installer is needed. On first launch, connect Starlo to Spotify using your own Spotify Client ID and Client Secret as described above.
 
-Only download `Starlo.exe` from the project's GitHub Releases page and verify its `Starlo.exe.sha256` checksum (and Authenticode signature once SignPath signing is enabled — see [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)). Until a signed release builds SmartScreen reputation, Windows may still display a SmartScreen prompt on first launch.
+Only download `Starlo.exe` from the project's GitHub Releases page and verify its `Starlo.exe.sha256` checksum (and Authenticode signature once [SignPath Foundation](https://signpath.org) code signing is enabled — see [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)). Until a signed release builds SmartScreen reputation, Windows may still display a SmartScreen prompt on first launch.
 
 ## Features & Architecture
 
@@ -96,3 +96,7 @@ The workflow runs the test suite, builds `Starlo.exe` on Windows using `Starlo.s
 To retry a failed publish or attach missing assets to an existing release, run
 **Build and publish Windows release** from the Actions tab and provide the
 existing version tag. Existing assets with the same names are replaced.
+
+## Privacy Policy
+
+Starlo does not collect telemetry, analytics, or crash reports. Details on Spotify Web API authentication, `lrclib.net` lyrics requests, and local configuration storage are documented in [PRIVACY.md](PRIVACY.md).
