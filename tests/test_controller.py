@@ -73,7 +73,12 @@ def test_controller_lifecycle_and_paused_tick_skips_redundant_repaints(
     ctrl._tick()
     assert len(calls) == 1
 
+    assert ctrl._playback_center._toggle_playback_btn.isEnabled()
+    assert ctrl._playback_center._toggle_playback_btn.accessibleName() == "Resume playback"
+    ctrl._on_quick_animation_selected("constellation")
+    assert ctrl._playback_center._previous_btn.isHidden()
     ctrl._on_quick_animation_selected("album_kinetic")
+    assert not ctrl._playback_center._previous_btn.isHidden()
     assert ctrl._settings.animation_id == "album_kinetic"
     assert ctrl._launcher._settings.animation_id == "album_kinetic"
 
@@ -193,4 +198,51 @@ def test_controller_smooth_progress_slews_minor_poll_drift(
         )
     )
     assert baseline < ctrl._smooth_progress_ms < baseline + 60.0
+    ctrl.shutdown()
+
+
+def test_controller_unshifted_progress_and_playback_action_wiring(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctrl = _make_controller(qapp, tmp_path, monkeypatch)
+    actions = []
+    monkeypatch.setattr(ctrl, "_on_playback_action", lambda act: actions.append(act))
+
+    ctrl.launch_overlay(
+        SpotifyCredentials("cid_123456", "sec_123456", remember_credentials=False),
+        AppearanceSettings(animation_id="kinetic_stack", lyric_offset_ms=500, auto_fade_paused_sec=0),
+    )
+
+    ctrl._on_playback_updated(
+        PlaybackState(
+            track_id="t4",
+            track_name="Starlight",
+            artist_name="Muse",
+            duration_ms=200000,
+            progress_ms=50000,
+            is_playing=False,
+            fetched_at=0.0,
+        )
+    )
+    ctrl._tick()
+    assert ctrl._overlay._progress_ms == 50500
+    assert ctrl._overlay._track_progress_ms == 50000
+    assert ctrl._overlay._duration_ms == 200000
+    assert ctrl._playback_center._progress_ms == 50000
+    assert ctrl._playback_center._duration_ms == 200000
+    assert ctrl._overlay._bottom_dock_clearance_px > 0
+
+    ctrl._playback_center._previous_btn.click()
+    ctrl._playback_center._toggle_playback_btn.click()
+    ctrl._playback_center._next_btn.click()
+    assert actions == ["previous", "resume", "next"]
+
+    ctrl._on_playback_command_finished("resume", True, "")
+    assert ctrl._playback_state.is_playing is True
+    assert ctrl._playback_center._toggle_playback_btn._symbol == "pause"
+
+    ctrl._on_quick_animation_selected("minimal_subtitles")
+    assert ctrl._overlay._bottom_dock_clearance_px > 0
+    ctrl._on_quick_animation_selected("constellation")
+    assert ctrl._overlay._bottom_dock_clearance_px == 0
     ctrl.shutdown()

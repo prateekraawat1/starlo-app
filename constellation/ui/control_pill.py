@@ -3,9 +3,23 @@ from __future__ import annotations
 
 from typing import Callable, List, Optional
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QMenu,
+    QPushButton,
+    QWidget,
+)
 
 from constellation.ui.themes import ANIMATION_BY_ID, ANIMATION_OPTIONS, BEAT_VISUALIZER_MODES
 
@@ -36,6 +50,8 @@ class OverlayControlPill(QWidget):
         self._hovered: bool = False
         self._menu_open: bool = False
         self._collapsible_buttons: List[QPushButton] = []
+        self._primary_color = QColor("#208aff")
+        self._glow_intensity: float = 0.85
 
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade_anim.setDuration(240)
@@ -51,10 +67,10 @@ class OverlayControlPill(QWidget):
         layout.setSpacing(6)
 
         pill_btn_qss = (
-            'QPushButton { color: #e8efff; background: rgba(255, 255, 255, 24); '
-            'border: 1px solid rgba(255, 255, 255, 34); border-radius: 9px; '
+            'QPushButton { color: #eef3ff; background: rgba(255, 255, 255, 20); '
+            'border: 1px solid rgba(255, 255, 255, 32); border-radius: 9px; '
             'padding: 5px 12px; font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
-            'QPushButton:hover { background: rgba(74, 144, 255, 110); } '
+            'QPushButton:hover { background: rgba(74, 144, 255, 110); border-color: rgba(145, 195, 255, 120); } '
             'QPushButton:focus { border: 1.5px solid #8fc1ff; } '
             'QPushButton::menu-indicator { width: 0px; }'
         )
@@ -63,7 +79,7 @@ class OverlayControlPill(QWidget):
         self._beat_vis_actions: dict[str, QAction] = {}
         if on_animation_selected is not None:
             mode_btn = QPushButton()
-            mode_btn.setToolTip("Switch Lyric Animation Style")
+            mode_btn.setToolTip("Switch Lyric Animation Style & Beats Visualizer")
             mode_btn.setAccessibleName("Switch Lyric Animation Style")
             mode_btn.setCursor(Qt.PointingHandCursor)
             mode_btn.setStyleSheet(pill_btn_qss)
@@ -98,8 +114,9 @@ class OverlayControlPill(QWidget):
             layout.addWidget(mode_btn)
             self._mode_btn = mode_btn
             self._collapsible_buttons.append(mode_btn)
-            self.set_current_animation(current_animation_id)
             self.set_current_beat_visualizer(current_beat_visualizer_mode)
+
+        self.set_current_animation(current_animation_id)
 
         if on_settings is not None:
             settings_btn = QPushButton("Settings")
@@ -116,8 +133,8 @@ class OverlayControlPill(QWidget):
         exit_btn.setAccessibleName("Exit Starlo")
         exit_btn.setCursor(Qt.PointingHandCursor)
         exit_btn.setStyleSheet(
-            'QPushButton { color: #fff; background: rgba(255, 255, 255, 18); '
-            'border: 1px solid rgba(255, 255, 255, 34); border-radius: 9px; '
+            'QPushButton { color: #fff; background: rgba(255, 255, 255, 16); '
+            'border: 1px solid rgba(255, 255, 255, 32); border-radius: 9px; '
             'padding: 5px 12px; font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
             'QPushButton:hover { background: rgba(215, 72, 72, 220); '
             'border-color: rgba(255, 130, 130, 140); } '
@@ -134,7 +151,7 @@ class OverlayControlPill(QWidget):
         toggle_btn.setCursor(Qt.PointingHandCursor)
         toggle_btn.setStyleSheet(
             'QPushButton { color: #e8efff; background: rgba(255, 255, 255, 20); '
-            'border: 1px solid rgba(255, 255, 255, 34); border-radius: 9px; '
+            'border: 1px solid rgba(255, 255, 255, 32); border-radius: 9px; '
             'padding: 5px 9px; min-width: 14px; font: 600 9.5pt "Segoe UI Variable", "Segoe UI"; } '
             'QPushButton:hover { background: rgba(74, 144, 255, 110); } '
             'QPushButton:focus { border: 1.5px solid #8fc1ff; }'
@@ -144,6 +161,11 @@ class OverlayControlPill(QWidget):
         self._toggle_btn = toggle_btn
 
         self._reposition()
+
+    def set_theme_colors(self, primary_hex: str, glow_intensity: int = 85) -> None:
+        self._primary_color = QColor(primary_hex)
+        self._glow_intensity = max(0.2, min(1.0, glow_intensity / 100.0))
+        self.update()
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -207,7 +229,7 @@ class OverlayControlPill(QWidget):
             label = opt.name if opt else "Style"
             self._mode_btn.setText(f"{label} ▾")
             self._mode_btn.setAccessibleName(f"Lyric style: {label}")
-            self._reposition()
+        self._reposition()
 
     def set_current_beat_visualizer(self, mode_id: str) -> None:
         for key, act in self._beat_vis_actions.items():
@@ -242,9 +264,32 @@ class OverlayControlPill(QWidget):
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
         path = QPainterPath()
-        path.addRoundedRect(self.rect().adjusted(1, 1, -1, -1), 13.0, 13.0)
-        painter.fillPath(path, QColor(18, 22, 34, 218))
-        painter.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
+        path.addRoundedRect(rect, 13.0, 13.0)
+
+        shell_grad = QLinearGradient(0.0, 0.0, 0.0, float(self.height()))
+        shell_grad.setColorAt(0.0, QColor(23, 27, 42, 226))
+        shell_grad.setColorAt(1.0, QColor(14, 17, 28, 232))
+        painter.fillPath(path, shell_grad)
+
+        sheen = QRadialGradient(rect.left() + 36.0, rect.top(), max(90.0, rect.width() * 0.5))
+        sheen.setColorAt(
+            0.0,
+            QColor(
+                self._primary_color.red(),
+                self._primary_color.green(),
+                self._primary_color.blue(),
+                int(32 * self._glow_intensity),
+            ),
+        )
+        sheen.setColorAt(1.0, QColor(14, 17, 28, 0))
+        painter.fillPath(path, sheen)
+
+        border_grad = QLinearGradient(0.0, 0.0, 0.0, float(self.height()))
+        border_grad.setColorAt(0.0, QColor(255, 255, 255, 44))
+        border_grad.setColorAt(1.0, QColor(255, 255, 255, 22))
+        painter.setPen(QPen(border_grad, 1.0))
+        painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)

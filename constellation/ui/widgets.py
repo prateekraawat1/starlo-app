@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from constellation.config.models import AppearanceSettings
 from constellation.ui.beat_visualizer import BeatVisualizerRenderer
+from constellation.ui.progress_bar import paint_animated_progress_bar
 from constellation.ui.themes import (
     contrast_text_color,
     contrast_text_hex,
@@ -393,7 +394,7 @@ class MiniPreviewWidget(QWidget):
             painter.drawText(QRectF(col_left, h * 0.69, w - col_left - 20, 22), Qt.AlignLeft | Qt.AlignVCenter, "Underneath the neon sky")
         elif self._settings.animation_id == "minimal_subtitles":
             cap_w = min(w - 48.0, max(220.0, w * 0.72))
-            cap_h = 46.0
+            cap_h = 52.0 if self._settings.show_progress_bar else 46.0
             cap_rect = QRectF((w - cap_w) * 0.5, h * 0.78 - cap_h * 0.5, cap_w, cap_h)
             cap_path = QPainterPath()
             cap_path.addRoundedRect(cap_rect, 13.0, 13.0)
@@ -406,17 +407,29 @@ class MiniPreviewWidget(QWidget):
             painter.setFont(main_font)
             painter.setPen(QColor(246, 249, 255))
             painter.drawText(
-                QRectF(cap_rect.left() + 14, cap_rect.top() + 6, cap_w - 28, 20),
+                QRectF(cap_rect.left() + 14, cap_rect.top() + 5, cap_w - 28, 20),
                 Qt.AlignCenter,
                 "Wait another minute tonight",
             )
             painter.setFont(sub_font)
             painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 175))
             painter.drawText(
-                QRectF(cap_rect.left() + 14, cap_rect.top() + 26, cap_w - 28, 14),
+                QRectF(cap_rect.left() + 14, cap_rect.top() + 24, cap_w - 28, 14),
                 Qt.AlignCenter,
                 "Underneath the neon sky",
             )
+            if self._settings.show_progress_bar:
+                paint_animated_progress_bar(
+                    painter,
+                    QRectF(cap_rect.left() + 22, cap_rect.bottom() - 8.5, cap_w - 44, 2.8),
+                    self._phase_ms,
+                    4800,
+                    True,
+                    c_primary,
+                    c_star,
+                    glow_intensity=glow_scale,
+                    draw_playhead=True,
+                )
         else:
             pts = [
                 QPointF(w * 0.28, h * 0.45),
@@ -471,6 +484,20 @@ class MiniPreviewWidget(QWidget):
                     painter.setFont(small_font)
                     painter.setPen(QColor(c_line.red(), c_line.green(), c_line.blue(), 195))
                     painter.drawText(QRectF(p.x() - 50, p.y() + 7, 100, 18), Qt.AlignHCenter, words[i])
+
+        if self._settings.show_progress_bar and self._settings.animation_id != "minimal_subtitles":
+            bar_w = min(220.0, w * 0.44)
+            paint_animated_progress_bar(
+                painter,
+                QRectF((w - bar_w) * 0.5, h - 13.0, bar_w, 3.2),
+                self._phase_ms,
+                4800,
+                True,
+                c_primary,
+                c_star,
+                glow_intensity=glow_scale,
+                draw_playhead=True,
+            )
 
         painter.setClipping(False)
         painter.setPen(QPen(QColor(255, 255, 255, 34), 1.0))

@@ -275,6 +275,11 @@ QLabel {
     background: transparent;
     border-radius: 6px;
 }
+#NowPlayingCard {
+    background: rgba(255, 255, 255, 11);
+    border: 1px solid rgba(255, 255, 255, 22);
+    border-radius: 13px;
+}
 #CustomizeScroll, #CustomizeScroll > QWidget, #CustomizeContent {
     background: transparent;
     border: none;

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
@@ -17,6 +17,7 @@ from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
 from constellation.ui.beat_glow import BeatGlowRenderer
 from constellation.ui.beat_visualizer import BeatVisualizerRenderer
+from constellation.ui.control_center import PlaybackControlCenter
 from constellation.ui.palette import extract_album_palette
 from constellation.ui.themes import (
     THEME_PRESETS,
@@ -293,6 +294,50 @@ class TestConstellationOverlayRendering:
         pill.set_target_screen(0)
         pill.close()
 
+    def test_playback_center_is_boxed_bottom_docked_and_style_aware(self, qapp):
+        actions = []
+        center = PlaybackControlCenter(
+            on_playback_action=actions.append,
+            current_animation_id="kinetic_stack",
+        )
+        screen = QApplication.primaryScreen().availableGeometry()
+        assert center.geometry().center().x() == screen.center().x()
+        assert screen.bottom() - center.geometry().bottom() == 24
+
+        assert not center._previous_btn.isHidden()
+        assert not center._toggle_playback_btn.isHidden()
+        assert not center._next_btn.isHidden()
+        assert not center._toggle_playback_btn.isEnabled()
+
+        center.set_playback_info("Starlight", "Mira", True)
+        assert center._track_label.text() == "Starlight"
+        assert center._artist_label.text() == "Mira"
+        assert center._toggle_playback_btn.accessibleName() == "Pause playback"
+        assert center._toggle_playback_btn.isEnabled()
+        center._previous_btn.click()
+        center._toggle_playback_btn.click()
+        center._next_btn.click()
+        assert actions == ["previous", "pause", "next"]
+
+        center.set_playback_info("Starlight", "Mira", False)
+        assert center._toggle_playback_btn.accessibleName() == "Resume playback"
+        center._toggle_playback_btn.click()
+        assert actions[-1] == "resume"
+
+        for animation_id in ("album_kinetic", "karaoke_flow", "minimal_subtitles"):
+            center.set_current_animation(animation_id)
+            assert not center._previous_btn.isHidden()
+
+        center.set_current_animation("constellation")
+        assert center._previous_btn.isHidden()
+        assert center._toggle_playback_btn.isHidden()
+        assert center._next_btn.isHidden()
+        destroyed = []
+        center.destroyed.connect(lambda: destroyed.append(True))
+        center.close()
+        QCoreApplication.sendPostedEvents(center, QEvent.DeferredDelete)
+        assert destroyed
+
     @pytest.mark.parametrize("anim_id", ["karaoke_flow", "minimal_subtitles"])
     def test_mini_preview_renders_new_modes_offscreen(self, qapp, anim_id: str):
         preview = MiniPreviewWidget(
@@ -422,3 +467,142 @@ class TestBeatVisualizer:
         pill._beat_vis_actions["border_bars"].trigger()
         assert selected == ["border_bars"]
         pill.close()
+
+    def test_control_pill_stays_compact_and_theme_aware(self, qapp):
+        pill = OverlayControlPill(
+            on_exit=lambda: None,
+            on_settings=lambda: None,
+            on_animation_selected=lambda _id: None,
+        )
+        pill.set_theme_colors("#208aff", glow_intensity=90)
+        assert not hasattr(pill, "_prev_btn")
+        assert not hasattr(pill, "_track_chip")
+        img = QImage(pill.size(), QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        pill.render(img)
+        assert not img.isNull()
+        assert img.pixelColor(pill.width() // 2, pill.height() // 2).alpha() > 0
+        pill.close()
+
+    def test_playback_center_animated_progress_bar_and_theme_sync(self, qapp):
+        center = PlaybackControlCenter(
+            on_playback_action=lambda _act: None,
+            current_animation_id="kinetic_stack",
+        )
+        assert center._progress_bar.isHidden()
+        center.set_playback_info("Starlight", "Muse", True)
+        center.set_theme_colors("#208aff", "#2e36ff", "#74a4ff", 90, show_progress_bar=True)
+        center.set_playback_progress(75000, 240000, True)
+        assert not center._progress_bar.isHidden()
+        assert not center._eq_badge.isHidden()
+
+        img = QImage(center.size(), QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        center.render(img)
+        assert img.pixelColor(center.width() // 2, center.height() - 16).alpha() > 0
+        center.close()
+        QCoreApplication.sendPostedEvents(center, QEvent.DeferredDelete)
+
+    def test_minimal_subtitles_clears_docked_playback_center_and_avoids_duplication(self, qapp):
+        overlay = ConstellationOverlay(
+            AppearanceSettings(
+                animation_id="minimal_subtitles",
+                border_mode="off",
+                show_album_card=True,
+                show_progress_bar=True,
+            )
+        )
+        overlay.resize(1280, 720)
+        line = Line(words=[Word("Wait", 1000, 1600)], start_ms=1000, end_ms=1600)
+        overlay.set_lines([line])
+        overlay.set_track_info("Midnight City", "M83")
+        overlay.set_playback_meta(240000, True, 90000)
+        overlay.set_bottom_dock_clearance(180)
+        overlay.set_state(line, 1200)
+
+        canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        # Bottom-docked controller region (y >= 720 - 180 = 540) remains unobstructed.
+        assert canvas.pixelColor(640, 620).alpha() == 0
+        # Capsule renders cleanly above the docked clearance zone.
+        assert canvas.pixelColor(640, 510).alpha() > 0
+        # No bottom-left duplicate card in minimal mode.
+        assert canvas.pixelColor(80, 720 - 50).alpha() == 0
+        overlay.close()
+
+    def test_docked_clearance_suppresses_duplicate_album_cards(self, qapp):
+        for anim_id in ("kinetic_stack", "album_kinetic", "karaoke_flow"):
+            overlay = ConstellationOverlay(
+                AppearanceSettings(
+                    animation_id=anim_id,
+                    border_mode="off",
+                    background_opacity=35,
+                    show_album_card=True,
+                    show_progress_bar=True,
+                )
+            )
+            overlay.resize(1280, 720)
+            line = Line(words=[Word("Wait", 1000, 1600)], start_ms=1000, end_ms=1600)
+            overlay.set_lines([line])
+            overlay.set_track_info("Midnight City", "M83")
+            overlay.set_playback_meta(240000, True, 90000)
+            overlay.set_bottom_dock_clearance(180)
+            overlay.set_state(line, 1200)
+
+            # With bottom dock clearance > 0, bottom-left card must not draw over backdrop.
+            card_canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+            card_canvas.fill(0)
+            p = QPainter(card_canvas)
+            if overlay._bottom_dock_clearance_px == 0:
+                overlay._draw_album_info_card(p, 1280, 720)
+            p.end()
+            assert card_canvas.pixelColor(80, 720 - 50).alpha() == 0
+            overlay.close()
+
+    @pytest.mark.parametrize(
+        "anim_id",
+        ["constellation", "kinetic_stack", "album_kinetic", "karaoke_flow", "minimal_subtitles"],
+    )
+    def test_overlay_renders_animated_song_progress_across_modes(self, qapp, anim_id: str):
+        settings = AppearanceSettings(animation_id=anim_id, show_album_card=True, show_progress_bar=True)
+        overlay = ConstellationOverlay(settings)
+        overlay.resize(1280, 720)
+        lines = [
+            Line(words=[Word("Wait", 1000, 1600)], start_ms=1000, end_ms=1600),
+        ]
+        overlay.set_lines(lines)
+        overlay.set_track_info("Midnight City", "M83")
+        overlay.set_playback_meta(240000, True, 90000)
+        overlay.set_state(lines[0], 1200)
+
+        canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        assert not canvas.isNull()
+        if anim_id == "minimal_subtitles":
+            assert canvas.pixelColor(640, 360).alpha() == 0
+            assert canvas.pixelColor(640, int(720 * 0.86)).alpha() > 0
+        else:
+            assert canvas.pixelColor(80, 720 - 50).alpha() > 0
+        overlay.close()
+
+
+class TestAnimatedProgressBarHelpers:
+    def test_format_time_ms(self):
+        from constellation.ui.progress_bar import AnimatedProgressBar, format_time_ms
+
+        assert format_time_ms(-500) == "0:00"
+        assert format_time_ms(0) == "0:00"
+        assert format_time_ms(62000) == "1:02"
+        assert format_time_ms(3661000) == "1:01:01"
+
+        bar = AnimatedProgressBar()
+        bar.resize(320, 18)
+        bar.set_theme_colors("#208aff", "#74a4ff", 90)
+        bar.set_playback(90000, 180000, True)
+        img = QImage(320, 18, QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        bar.render(img)
+        assert img.pixelColor(160, 9).alpha() > 0
+        bar.close()

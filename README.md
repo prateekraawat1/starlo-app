@@ -2,9 +2,9 @@
 
 A desktop app and translucent click-through overlay that renders the
 currently playing Spotify track's lyrics as animated star constellations,
-kinetic stacked typography, or floating album-art lyrics with a corner-roaming
-Beat Glow border around your screen. Windows is the packaged target; the source
-also runs on macOS.
+kinetic stacked typography with occasional lyric-matched emoji accents, or
+floating album-art lyrics with a corner-roaming Beat Glow border around your
+screen. Windows is the packaged target; the source also runs on macOS.
 
 ## Animation Modes
 
@@ -38,6 +38,7 @@ Blurred album artwork backdrop with moody vignette and bottom-to-center floating
    - On launch, Starlo greets you with a setup window.
    - Create a free app at https://developer.spotify.com/dashboard with Redirect URI `http://127.0.0.1:8888/callback`.
    - Enter your **Client ID** and **Client Secret** in the **Connection** tab and click **Save & Launch Overlay**.
+   - To control playback, approve the additional Spotify permission when signing in. If you already connected Starlo, use **Reset Sign-In** once to grant it.
    - Windows stores data under `%APPDATA%\Starlo`; macOS uses `~/Library/Application Support/Starlo` and stores the Client Secret in the login Keychain.
 
 ### Run from source on macOS
@@ -67,6 +68,8 @@ Only download `Starlo.exe` from the project's GitHub Releases page and verify it
 - **`constellation/ui/`** — Apple/macOS-inspired frosted glass setup & customization hub (`launcher_window.py`, `widgets.py`), theme presets and extensible animation registry (`themes.py`), and the click-through overlay (`overlay_window.py`).
 
 ## Customization
+
+While a non-Constellation lyric style is active, use the boxed music control center at the bottom of the screen to go to the previous or next track, or pause and resume playback. Playback controls require Spotify's playback-control permission; use **Reset Sign-In** to grant it if needed.
 
 Open the **Customize** tab (or click **Settings** in the floating top-right pill while the overlay is running) to customize:
 - **Lyric Animation** (`Constellation Stars`, `Kinetic Stack`, `Album Art Float`)
