@@ -28,7 +28,7 @@ _TRUSTED_ART_SUFFIXES = (".scdn.co", ".spotifycdn.com")
 _TRUSTED_ART_EXACT = frozenset({"scdn.co", "spotifycdn.com"})
 
 _ART_SESSION = requests.Session()
-_ART_SESSION.headers.update({"User-Agent": "Verse/1.0 (Windows Desktop Lyrics)"})
+_ART_SESSION.headers.update({"User-Agent": "Starlo/1.0 (Windows Desktop Lyrics)"})
 
 _SENSITIVE_PARAM_RE = re.compile(
     r"(?i)(client_secret|refresh_token|access_token|code|authorization|bearer)\s*[=:]\s*([^\s&\"']+)"

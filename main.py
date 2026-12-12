@@ -1,5 +1,5 @@
 """
-Verse — Windows desktop entrypoint.
+Starlo — Windows desktop entrypoint.
 
 Run: python main.py
 """
@@ -9,13 +9,14 @@ import ctypes
 import sys
 
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from constellation import __app_id__, __app_name__
+from constellation.config.dpapi import CredentialStoreError
 from constellation.services.controller import AppController
 from constellation.ui.themes import build_app_icon
 
-_INSTANCE_SERVER_NAME = "VerseSingleInstanceSocket"
+_INSTANCE_SERVER_NAME = "StarloSingleInstanceSocket"
 
 
 def _set_windows_app_id() -> None:
@@ -54,7 +55,11 @@ def main() -> None:
     server.setSocketOptions(QLocalServer.UserAccessOption)
     server.listen(_INSTANCE_SERVER_NAME)
 
-    controller = AppController(app)
+    try:
+        controller = AppController(app)
+    except CredentialStoreError as exc:
+        QMessageBox.critical(None, "Verse couldn't access secure credential storage", str(exc))
+        return
 
     def _on_new_instance():
         conn = server.nextPendingConnection()

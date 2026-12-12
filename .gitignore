@@ -1,4 +1,4 @@
-# Local credentials, tokens, and user preferences (stored in %APPDATA%\Verse)
+# Local credentials, tokens, and user preferences (stored in %APPDATA%\Starlo)
 config.json
 credentials.json
 settings.json
@@ -29,7 +29,7 @@ env/
 build/
 dist/
 *.spec
-!Verse.spec
+!Starlo.spec
 
 # Logs & local caches
 *.log

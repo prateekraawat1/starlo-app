@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,21 @@ class TestWidgets:
 
 
 class TestLauncherWindow:
+    def test_macos_copy_explains_keychain_and_global_hotkey_support(
+        self, qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(sys, "platform", "darwin")
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+
+        assert "Keychain" in win.remember_checkbox.text()
+        assert "Keychain" in win.remember_checkbox.toolTip()
+        assert "not currently available on macOS" in win.hotkey_hint_label.text()
+        win.close()
+
     def test_rejects_non_loopback_http_redirect_uri(self, qapp, tmp_path: Path):
         win = LauncherWindow(
             SpotifyCredentials(),
@@ -264,8 +280,13 @@ class TestLauncherWindow:
             AppearanceSettings(),
             str(tmp_path / ".spotify_cache"),
         )
-        assert "Ctrl+Shift+V" in win.hotkey_hint_label.text()
-        assert "Ctrl+Shift+M" in win.hotkey_hint_label.text()
+        if sys.platform == "win32":
+            assert "Ctrl+Shift+V" in win.hotkey_hint_label.text()
+            assert "Ctrl+Shift+M" in win.hotkey_hint_label.text()
+        elif sys.platform == "darwin":
+            assert "not currently available on macOS" in win.hotkey_hint_label.text()
+        else:
+            assert "only supported on Windows" in win.hotkey_hint_label.text()
         assert win.now_playing_art_label.isHidden()
 
         art = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)

@@ -1,4 +1,4 @@
-"""Beat-reactive audio-style visualizer modes for the Verse overlay and live preview."""
+"""Beat-reactive audio-style visualizer modes for the Starlo overlay and live preview."""
 from __future__ import annotations
 
 import math

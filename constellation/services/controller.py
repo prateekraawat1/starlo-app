@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from constellation.config.dpapi import CredentialStoreError
 from constellation.config.models import (
     AppearanceSettings,
     CustomThemePreset,
@@ -99,7 +100,7 @@ class AppController(QObject):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(build_app_icon(), self)
-        tray.setToolTip("Verse")
+        tray.setToolTip("Starlo")
 
         menu = QMenu()
         open_action = menu.addAction("Open Setup && Customize")
@@ -274,7 +275,11 @@ class AppController(QObject):
     ) -> None:
         self._creds = creds
         self._settings = settings
-        self._store.save_credentials(creds)
+        try:
+            self._store.save_credentials(creds)
+        except CredentialStoreError as exc:
+            self._launcher._show_feedback(str(exc), tone="error")
+            return
         self._store.save_settings(settings)
         self._last_render_key = None
         self._paused_since = None

@@ -4,6 +4,15 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build and publish
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -14,8 +23,42 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
+      - name: Check tag publisher
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_ACTOR -ne $env:GITHUB_REPOSITORY_OWNER) {
+            Write-Error "Only the repository owner may publish a tagged release."
+            exit 1
+          }
+
+      - name: Validate release tag
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+([+-][0-9A-Za-z.-]+)?$') {
+            throw "Release tag must use vMAJOR.MINOR.PATCH with an optional prerelease or build suffix."
+          }
+
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Verify tag points to main
+        shell: pwsh
+        run: |
+          git fetch origin main --no-tags
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not fetch main to validate the release tag."
+          }
+          $tagCommit = git rev-parse --verify "refs/tags/$($env:RELEASE_TAG)^{commit}"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release tag does not resolve to a commit."
+          }
+          git merge-base --is-ancestor $tagCommit origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release tags must point to a commit on main."
+          }
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -33,25 +76,85 @@ jobs:
         run: python -m pytest tests/ -v
 
       - name: Build executable
-        run: python -m PyInstaller --noconfirm --clean Verse.spec
+        run: python -m PyInstaller --noconfirm --clean Starlo.spec
+
+      - name: Check SignPath configuration
+        id: signpath_config
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        run: |
+          $hasToken = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)
+          $hasOrg = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID)
+          $enabled = ($hasToken -and $hasOrg).ToString().ToLowerInvariant()
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "enabled=$enabled`n")
+          if ($enabled -eq "true") {
+            Write-Host "::notice::SignPath configuration detected; Starlo.exe will be code-signed."
+          } else {
+            Write-Host "::notice::SignPath secrets/variables not configured (SIGNPATH_API_TOKEN / SIGNPATH_ORGANIZATION_ID). Continuing with unsigned Starlo.exe."
+          }
+
+      - name: Upload unsigned executable for SignPath
+        id: upload_unsigned
+        if: steps.signpath_config.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-starlo-windows
+          path: dist/Starlo.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign executable with SignPath
+        if: steps.signpath_config.outputs.enabled == 'true'
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'starlo' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || ((startsWith(github.ref, 'refs/tags/v') || startsWith(github.event.inputs.tag, 'v')) && 'release-signing' || 'test-signing') }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload_unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 900
+          output-artifact-directory: dist-signed
+
+      - name: Stage and verify signed executable
+        if: steps.signpath_config.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path "dist-signed" -Filter "Starlo.exe" -Recurse -File | Select-Object -First 1
+          if (-not $signed) {
+            throw "SignPath did not output a signed Starlo.exe in dist-signed"
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $signed.FullName
+          Write-Host "Signature status: $($sig.Status) ($($sig.StatusMessage))"
+          if ($sig.Status -ne 'Valid') {
+            throw "Expected a valid Authenticode signature on $($signed.FullName), got $($sig.Status): $($sig.StatusMessage)"
+          }
+          Write-Host "Signer subject: $($sig.SignerCertificate.Subject)"
+          if ($sig.TimeStamperCertificate) {
+            Write-Host "Timestamp signer: $($sig.TimeStamperCertificate.Subject)"
+          }
+          Copy-Item -Path $signed.FullName -Destination "dist\Starlo.exe" -Force
 
       - name: Create checksum
         shell: pwsh
         run: |
-          $exe = "dist\Verse.exe"
+          $exe = "dist\Starlo.exe"
           if (!(Test-Path $exe)) {
             throw "PyInstaller did not create $exe"
           }
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Verse.exe" | Set-Content -Path "dist\Verse.exe.sha256" -Encoding ascii
+          "$hash  Starlo.exe" | Set-Content -Path "dist\Starlo.exe.sha256" -Encoding ascii
 
       - name: Upload release files
         uses: actions/upload-artifact@v4
         with:
-          name: verse-windows-release
+          name: starlo-windows-release
           path: |
-            dist/Verse.exe
-            dist/Verse.exe.sha256
+            dist/Starlo.exe
+            dist/Starlo.exe.sha256
           if-no-files-found: error
           retention-days: 1
 
@@ -61,18 +164,30 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
       - name: Download build files
         uses: actions/download-artifact@v4
         with:
-          name: verse-windows-release
+          name: starlo-windows-release
           path: release-assets
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            release-assets/Verse.exe \
-            release-assets/Verse.exe.sha256 \
-            --title "Verse $GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              release-assets/Starlo.exe \
+              release-assets/Starlo.exe.sha256 \
+              --clobber \
+              --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" \
+              release-assets/Starlo.exe \
+              release-assets/Starlo.exe.sha256 \
+              --title "Starlo $RELEASE_TAG" \
+              --generate-notes \
+              --repo "$GITHUB_REPOSITORY"
+          fi
