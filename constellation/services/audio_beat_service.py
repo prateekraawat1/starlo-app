@@ -150,30 +150,36 @@ class AudioBeatAnalyzer:
         self, samples: Sequence[float]
     ) -> Tuple[List[float], float, float, float, float]:
         n = len(samples)
-        if _np is None:
-            # Minimal pure-Python fallback if NumPy isn't loaded.
-            rms = math.sqrt(sum(float(x) * float(x) for x in samples) / max(1, n))
-            diff = sum(
-                abs(float(samples[i]) - float(samples[i - 1])) for i in range(1, n)
-            ) / max(1, n - 1)
-            high = min(rms * 1.4, diff * 0.7)
-            bands = [
-                rms * (1.0 - 0.35 * (i / max(1, self._band_count - 1)))
-                for i in range(self._band_count)
-            ]
-            return bands, rms, rms * 0.85, high, max(0.0, rms - self._bass * 0.4)
+        if _np is not None:
+            arr = _np.asarray(samples, dtype=_np.float32)
+            window = _np.hanning(n).astype(_np.float32)
+            spec = _np.abs(_np.fft.rfft(arr * window)) / max(1.0, n * 0.5)
+            freqs = _np.fft.rfftfreq(n, d=1.0 / self._sample_rate)
 
-        arr = _np.asarray(samples, dtype=_np.float32)
-        window = _np.hanning(n).astype(_np.float32)
-        spec = _np.abs(_np.fft.rfft(arr * window)) / max(1.0, n * 0.5)
-        freqs = _np.fft.rfftfreq(n, d=1.0 / self._sample_rate)
+            def _band_rms(lo_hz: float, hi_hz: float) -> float:
+                mask = (freqs >= lo_hz) & (freqs < hi_hz)
+                if not _np.any(mask):
+                    return 0.0
+                # Parseval power sum balances narrow low and wide high octave bands.
+                return float(_np.sqrt(_np.sum(spec[mask] ** 2)))
 
-        def _band_rms(lo_hz: float, hi_hz: float) -> float:
-            mask = (freqs >= lo_hz) & (freqs < hi_hz)
-            if not _np.any(mask):
-                return 0.0
-            # Parseval band power sum preserves equal energy across narrow low & wide high octave bands.
-            return float(_np.sqrt(_np.sum(spec[mask] ** 2)))
+            low_bins = spec[(freqs >= 28.0) & (freqs <= 2500.0)]
+            flux_vec = [float(v) for v in low_bins[:64]]
+        else:
+            spec_list, freqs_list = _pure_python_rfft_spectrum(samples, self._sample_rate)
+
+            def _band_rms(lo_hz: float, hi_hz: float) -> float:
+                sq_sum = 0.0
+                hit = False
+                for mag, f in zip(spec_list, freqs_list):
+                    if lo_hz <= f < hi_hz:
+                        sq_sum += mag * mag
+                        hit = True
+                return math.sqrt(sq_sum) if hit else 0.0
+
+            flux_vec = [
+                mag for mag, f in zip(spec_list, freqs_list) if 28.0 <= f <= 2500.0
+            ][:64]
 
         bass_raw = _band_rms(24.0, 160.0)
         mid_raw = _band_rms(160.0, 2200.0)
@@ -189,8 +195,6 @@ class AudioBeatAnalyzer:
             raw_bands.append(_band_rms(f0, max(f0 + 15.0, f1)))
 
         # Positive spectral flux on lower-mid spectrum gives tight percussion onsets.
-        low_bins = spec[(freqs >= 28.0) & (freqs <= 2500.0)]
-        flux_vec = [float(v) for v in low_bins[:64]]
         if self._prev_flux_spec is None or len(self._prev_flux_spec) != len(flux_vec):
             flux = 0.0
         else:
@@ -200,12 +204,59 @@ class AudioBeatAnalyzer:
         return raw_bands, bass_raw, mid_raw, treble_raw, flux
 
 
+def _pure_python_rfft_spectrum(
+    samples: Sequence[float], sample_rate: int
+) -> Tuple[List[float], List[float]]:
+    """Iterative radix-2 Cooley-Tukey real FFT fallback when NumPy is unavailable."""
+    n_avail = min(len(samples), 1024)
+    m = 1 << max(5, n_avail.bit_length() - 1)
+    if m > n_avail:
+        m >>= 1
+
+    # Bit-reversal permutation with Hann window applied.
+    denom_w = max(1, m - 1)
+    buf = [complex(0.0)] * m
+    bits = m.bit_length() - 1
+    for i in range(m):
+        w = 0.5 * (1.0 - math.cos(2.0 * math.pi * i / denom_w))
+        rev = 0
+        val = i
+        for _ in range(bits):
+            rev = (rev << 1) | (val & 1)
+            val >>= 1
+        buf[rev] = complex(float(samples[i]) * w, 0.0)
+
+    size = 2
+    while size <= m:
+        half = size >> 1
+        angle_step = -2.0 * math.pi / size
+        w_step = complex(math.cos(angle_step), math.sin(angle_step))
+        for start in range(0, m, size):
+            w_cur = complex(1.0, 0.0)
+            for k in range(half):
+                u = buf[start + k]
+                t = w_cur * buf[start + k + half]
+                buf[start + k] = u + t
+                buf[start + k + half] = u - t
+                w_cur *= w_step
+        size <<= 1
+
+    scale = max(1.0, m * 0.5)
+    df = sample_rate / float(m)
+    half_bins = (m >> 1) + 1
+    mags = [abs(buf[i]) / scale for i in range(half_bins)]
+    freqs = [i * df for i in range(half_bins)]
+    return mags, freqs
+
+
 def _slew(current: float, target: float, attack: float, release: float) -> float:
     alpha = attack if target >= current else release
     return current + (target - current) * alpha
 
 
-def pcm_bytes_to_mono_floats(data: bytes, channels: int, sample_format: str = "float32") -> List[float]:
+def pcm_bytes_to_mono_floats(
+    data: bytes, channels: int, sample_format: str = "float32"
+) -> List[float]:
     """Decode interleaved WASAPI PCM bytes ('float32' or 'int16') into mono floats in [-1, 1]."""
     ch = max(1, int(channels))
     if sample_format == "int16":
