@@ -23,6 +23,11 @@ from constellation.config.models import (
 from constellation.config.store import ConfigStore
 from constellation.services.hotkeys import GlobalHotkeyManager
 from constellation.services.lyrics_service import Line, LyricsService, current_line
+from constellation.services.smtc_service import (
+    SmtcCommandWorker,
+    SmtcSyncWorker,
+    is_smtc_supported,
+)
 from constellation.services.spotify_service import (
     PlaybackAction,
     PlaybackCommandWorker,
@@ -67,9 +72,9 @@ class AppController(QObject):
         self._smooth_progress_ms: Optional[float] = None
         self._last_tick_mono: Optional[float] = None
 
-        self._poll_worker: Optional[PlaybackSyncWorker] = None
-        self._retiring_workers: List[PlaybackSyncWorker] = []
-        self._playback_command_workers: List[PlaybackCommandWorker] = []
+        self._poll_worker: Optional[PlaybackSyncWorker | SmtcSyncWorker] = None
+        self._retiring_workers: List[PlaybackSyncWorker | SmtcSyncWorker] = []
+        self._playback_command_workers: List[PlaybackCommandWorker | SmtcCommandWorker] = []
         self._last_render_key: Optional[Tuple[Optional[int], int, float]] = None
 
         self._launcher = LauncherWindow(
@@ -305,6 +310,7 @@ class AppController(QObject):
         )
 
     def apply_settings(self, settings: AppearanceSettings) -> None:
+        prev_source = self._effective_playback_source()
         self._settings = settings
         self._store.save_settings(settings)
         self._last_render_key = None
@@ -325,6 +331,11 @@ class AppController(QObject):
             self._sync_playback_center_visibility()
         self._sync_controller_themes()
         self._sync_keep_screen_awake()
+        if (
+            self._poll_worker is not None
+            and self._effective_playback_source() != prev_source
+        ):
+            self._start_polling()
 
     def launch_overlay(
         self, creds: SpotifyCredentials, settings: AppearanceSettings
@@ -452,14 +463,32 @@ class AppController(QObject):
         self._launcher.set_overlay_running(False)
         self._sync_tray_label()
 
+    def _effective_playback_source(self) -> str:
+        mode = self._settings.playback_source
+        if mode == "spotify_api":
+            return "spotify_api"
+        if mode == "smtc":
+            return "smtc" if is_smtc_supported() else "spotify_api"
+        # "auto": use configured Spotify API credentials when available, otherwise zero-config SMTC.
+        if self._creds.is_complete:
+            return "spotify_api"
+        return "smtc" if is_smtc_supported() else "spotify_api"
+
     def _start_polling(self) -> None:
         self._stop_polling()
-        worker = PlaybackSyncWorker(
-            self._creds,
-            str(self._store.cache_path),
-            self._lyrics_service,
-            poll_ms=2000,
-        )
+        source = self._effective_playback_source()
+        if source == "smtc":
+            worker: PlaybackSyncWorker | SmtcSyncWorker = SmtcSyncWorker(
+                self._lyrics_service,
+                poll_ms=1000,
+            )
+        else:
+            worker = PlaybackSyncWorker(
+                self._creds,
+                str(self._store.cache_path),
+                self._lyrics_service,
+                poll_ms=2000,
+            )
         worker.playback_updated.connect(self._on_playback_updated)
         worker.lyrics_updated.connect(self._on_lyrics_updated)
         worker.lyrics_meta_updated.connect(self._on_lyrics_meta_updated)
@@ -690,12 +719,18 @@ class AppController(QObject):
         value: Optional[int] = None,
         lock_controls: bool = True,
     ) -> None:
-        worker = PlaybackCommandWorker(
-            self._creds,
-            str(self._store.cache_path),
-            action,
-            value=value,
-        )
+        if self._effective_playback_source() == "smtc":
+            worker: PlaybackCommandWorker | SmtcCommandWorker = SmtcCommandWorker(
+                action,
+                value=value,
+            )
+        else:
+            worker = PlaybackCommandWorker(
+                self._creds,
+                str(self._store.cache_path),
+                action,
+                value=value,
+            )
         self._playback_command_workers.append(worker)
         worker.command_finished.connect(self._on_playback_command_finished)
         worker.finished.connect(

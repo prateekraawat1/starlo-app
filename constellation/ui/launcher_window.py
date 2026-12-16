@@ -39,6 +39,7 @@ from constellation.config.models import (
     SpotifyCredentials,
     validate_redirect_uri,
 )
+from constellation.services.smtc_service import is_smtc_supported
 from constellation.services.spotify_service import ConnectionVerifyWorker, SpotifyClient
 from constellation.ui.progress_bar import AnimatedProgressBar, MediaIconButton
 from constellation.ui.styles import get_launcher_stylesheet
@@ -50,6 +51,7 @@ from constellation.ui.themes import (
     BORDER_GRADIENT_MODES,
     BORDER_MODES,
     FONT_SCALES,
+    PLAYBACK_SOURCES,
     STARLIGHT_SPEEDS,
     THEME_BY_ID,
     THEME_PRESETS,
@@ -415,6 +417,20 @@ class LauncherWindow(QWidget):
         self.toggle_edit_btn.clicked.connect(self._toggle_fields_visibility)
         header.addWidget(self.toggle_edit_btn)
         card.addLayout(header)
+
+        source_row = QHBoxLayout()
+        source_row.setSpacing(12)
+        src_lbl = QLabel("Media Source")
+        src_lbl.setObjectName("FieldLabel")
+        self.playback_source_combo = self._make_combo(
+            PLAYBACK_SOURCES, "Media Source", 210
+        )
+        self.playback_source_combo.setToolTip(
+            "Choose zero-config Windows Media Session (SMTC) or Spotify Web API credentials"
+        )
+        source_row.addWidget(src_lbl)
+        source_row.addWidget(self.playback_source_combo, 1)
+        card.addLayout(source_row)
 
         self.form_container = QWidget()
         form = QVBoxLayout(self.form_container)
@@ -990,7 +1006,22 @@ class LauncherWindow(QWidget):
         combo.currentIndexChanged.connect(self._on_customization_modified)
         return combo
 
+    def _uses_smtc_source(self) -> bool:
+        mode = self._settings.playback_source if self._settings else "auto"
+        if mode == "spotify_api":
+            return False
+        if mode == "smtc":
+            return is_smtc_supported()
+        has_typed_creds = bool(
+            hasattr(self, "client_id_input")
+            and (self.client_id_input.text().strip() or self.client_secret_input.text().strip())
+        )
+        if has_typed_creds or self._creds.is_complete:
+            return False
+        return is_smtc_supported()
+
     def _populate_credentials(self, creds: SpotifyCredentials) -> None:
+        self._creds = creds
         self.client_id_input.setText(creds.client_id)
         self.client_secret_input.setText(creds.client_secret)
         self.redirect_uri_input.setText(creds.redirect_uri or DEFAULT_REDIRECT_URI)
@@ -998,7 +1029,8 @@ class LauncherWindow(QWidget):
         self.remember_checkbox.setChecked(creds.remember_credentials and can_remember)
 
         greeting = _time_greeting()
-        if creds.is_complete:
+        smtc_mode = self._uses_smtc_source()
+        if creds.is_complete and not (self._settings and self._settings.playback_source == "smtc"):
             self.greeting_label.setText(f"{greeting}, welcome back")
             self.conn_summary.setText(
                 f"Saved credentials · Client ID {creds.masked_client_id()}"
@@ -1014,6 +1046,16 @@ class LauncherWindow(QWidget):
                 self._set_status_pill("Spotify Linked", connected=True)
             else:
                 self._set_status_pill("Credentials Ready", connected=True)
+        elif smtc_mode:
+            self.greeting_label.setText(f"{greeting}, ready to glow")
+            self.conn_summary.setText(
+                "Zero-config Windows Media Session · works immediately with Spotify & music apps"
+            )
+            self.form_container.hide()
+            self.toggle_edit_btn.setText("Spotify API Setup")
+            self.toggle_edit_btn.show()
+            self.launch_btn.setText("Launch Starlo Overlay")
+            self._set_status_pill("Media Session Ready", connected=True)
         else:
             self.greeting_label.setText(f"{greeting}, welcome")
             self.conn_summary.setText("Enter your Spotify Developer details to get started")
@@ -1104,6 +1146,7 @@ class LauncherWindow(QWidget):
         self._select_combo_data(self.scale_combo, settings.font_scale)
         self._select_combo_data(self.display_combo, settings.target_screen_index)
         self._select_combo_data(self.auto_fade_combo, settings.auto_fade_paused_sec)
+        self._select_combo_data(self.playback_source_combo, settings.playback_source)
 
         self.glow_slider.setValue(settings.glow_intensity)
         self.glow_val_lbl.setText(f"{settings.glow_intensity}%")
@@ -1242,6 +1285,7 @@ class LauncherWindow(QWidget):
             border_primary_brightness=self.border_a_brightness_slider.value(),
             border_secondary_brightness=self.border_b_brightness_slider.value(),
             launcher_theme=self._settings.launcher_theme if self._settings else "dark",
+            playback_source=self.playback_source_combo.currentData() or "auto",
         )
 
     def _apply_launcher_theme(self, theme: str) -> None:
@@ -1371,7 +1415,10 @@ class LauncherWindow(QWidget):
             line_color_hex=self.line_swatch.color_hex(),
         )
         self._sync_dual_hue_state(updated.border_gradient_mode)
+        source_changed = updated.playback_source != self._settings.playback_source
         self._settings = updated
+        if source_changed:
+            self._populate_credentials(self._creds)
         self.now_playing_progress.set_theme_colors(
             updated.border_primary_hex,
             updated.star_color_hex,
@@ -1459,7 +1506,8 @@ class LauncherWindow(QWidget):
     def _toggle_fields_visibility(self) -> None:
         visible = not self.form_container.isVisible()
         self.form_container.setVisible(visible)
-        self.toggle_edit_btn.setText("Hide Details" if visible else "Edit Details")
+        collapsed_lbl = "Spotify API Setup" if self._uses_smtc_source() else "Edit Details"
+        self.toggle_edit_btn.setText("Hide Details" if visible else collapsed_lbl)
         self._sync_stack_height()
 
     def _on_toggle_secret(self, checked: bool) -> None:
@@ -1586,6 +1634,14 @@ class LauncherWindow(QWidget):
         if self._overlay_running:
             self.stop_overlay_requested.emit()
             return
+        if self._uses_smtc_source() and not (
+            self.client_id_input.text().strip() or self.client_secret_input.text().strip()
+        ):
+            self._show_feedback(
+                "Zero-config Windows Media Session is active. Play music in Spotify, Apple Music, or your browser and click Launch Starlo Overlay.",
+                tone="success",
+            )
+            return
         creds = self._collect_validated_creds()
         if creds is None:
             return
@@ -1594,6 +1650,12 @@ class LauncherWindow(QWidget):
     def _on_launch_clicked(self) -> None:
         if self._overlay_running:
             self.hide_to_overlay_requested.emit()
+            return
+        if self._uses_smtc_source():
+            creds = SpotifyCredentials(
+                remember_credentials=self.remember_checkbox.isChecked()
+            )
+            self.launch_requested.emit(creds, self._settings)
             return
         creds = self._collect_validated_creds()
         if creds is None:

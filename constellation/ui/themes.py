@@ -167,6 +167,12 @@ LAUNCHER_THEMES: Tuple[Tuple[str, str], ...] = (
     ("light", "Light"),
 )
 
+PLAYBACK_SOURCES: Tuple[Tuple[str, str], ...] = (
+    ("auto", "Auto (Zero-Config + Spotify API)"),
+    ("smtc", "System Media Session (No Login)"),
+    ("spotify_api", "Spotify Web API Only"),
+)
+
 
 def _linearize_channel(channel_8bit: int) -> float:
     c = channel_8bit / 255.0

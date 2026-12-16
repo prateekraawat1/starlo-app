@@ -31,6 +31,7 @@ VALID_FONT_SCALES = frozenset({"compact", "standard", "large"})
 VALID_AUTO_FADE_SECONDS = frozenset({0, 15, 30, 60})
 VALID_BORDER_GRADIENT_MODES = frozenset({"dual", "single"})
 VALID_LAUNCHER_THEMES = frozenset({"dark", "light"})
+VALID_PLAYBACK_SOURCES = frozenset({"auto", "smtc", "spotify_api"})
 
 
 def validate_redirect_uri(uri: str) -> tuple[bool, str]:
@@ -177,6 +178,7 @@ class AppearanceSettings:
     border_primary_brightness: int = 100   # 30..100
     border_secondary_brightness: int = 100 # 30..100
     launcher_theme: str = "dark"           # "dark" | "light"
+    playback_source: str = "auto"          # "auto" | "smtc" | "spotify_api"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -237,5 +239,10 @@ class AppearanceSettings:
                 data.get("launcher_theme"),
                 VALID_LAUNCHER_THEMES,
                 defaults.launcher_theme,
+            ),
+            playback_source=_valid_choice(
+                data.get("playback_source"),
+                VALID_PLAYBACK_SOURCES,
+                defaults.playback_source,
             ),
         )
