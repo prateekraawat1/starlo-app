@@ -76,10 +76,43 @@ class TestAppearanceSettings:
         assert settings.starlight_speed == defaults.starlight_speed
         assert settings.font_scale == defaults.font_scale
         assert settings.show_progress_bar is True
+        assert settings.show_lyrics is True
+        assert settings.keep_screen_awake is False
 
-    def test_from_dict_preserves_show_progress_bar_false(self):
-        settings = AppearanceSettings.from_dict({"show_progress_bar": False})
+    def test_from_dict_preserves_phase1_toggles(self):
+        settings = AppearanceSettings.from_dict(
+            {"show_progress_bar": False, "show_lyrics": False, "keep_screen_awake": True}
+        )
         assert settings.show_progress_bar is False
+        assert settings.show_lyrics is False
+        assert settings.keep_screen_awake is True
+
+    def test_from_dict_clamps_phase2_rim_and_theme_fields(self):
+        settings = AppearanceSettings.from_dict(
+            {
+                "border_thickness": 999,
+                "border_gradient_mode": "single",
+                "border_primary_brightness": 10,
+                "border_secondary_brightness": 150,
+                "launcher_theme": "light",
+            }
+        )
+        assert settings.border_thickness == 100
+        assert settings.border_gradient_mode == "single"
+        assert settings.border_primary_brightness == 30
+        assert settings.border_secondary_brightness == 100
+        assert settings.launcher_theme == "light"
+
+        invalid = AppearanceSettings.from_dict(
+            {
+                "border_thickness": 5,
+                "border_gradient_mode": "rainbow",
+                "launcher_theme": "neon",
+            }
+        )
+        assert invalid.border_thickness == 20
+        assert invalid.border_gradient_mode == "dual"
+        assert invalid.launcher_theme == "dark"
 
     def test_from_dict_clamps_numeric_bounds(self):
         low = AppearanceSettings.from_dict({"glow_intensity": -5, "background_opacity": 0})

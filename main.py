@@ -58,7 +58,7 @@ def main() -> None:
     try:
         controller = AppController(app)
     except CredentialStoreError as exc:
-        QMessageBox.critical(None, "Verse couldn't access secure credential storage", str(exc))
+        QMessageBox.critical(None, "Starlo couldn't access secure credential storage", str(exc))
         return
 
     def _on_new_instance():

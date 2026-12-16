@@ -7,8 +7,8 @@ from pathlib import Path
 import re
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
 from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -500,8 +500,48 @@ class TestBeatVisualizer:
         img.fill(0)
         center.render(img)
         assert img.pixelColor(center.width() // 2, center.height() - 16).alpha() > 0
+
+        skips = []
+        lyrics_events = []
+        volumes = []
+        center.skip_delta_requested.connect(skips.append)
+        center.lyrics_toggled.connect(lyrics_events.append)
+        center.volume_changed.connect(volumes.append)
+
+        center._rewind_btn.click()
+        center._forward_btn.click()
+        assert skips == [-15000, 15000]
+
+        center._lyrics_btn.click()
+        assert lyrics_events == [False]
+        assert center._lyrics_btn.accessibleName() == "Show lyrics"
+
+        center.set_volume_state(42, True, "Computer")
+        assert center._volume_btn.isEnabled() is True
+        center._volume_popover._slider.setValue(75)
+        assert volumes == [75]
+
         center.close()
         QCoreApplication.sendPostedEvents(center, QEvent.DeferredDelete)
+
+    def test_overlay_hides_lyrics_when_show_lyrics_is_false(self, qapp):
+        overlay = ConstellationOverlay(
+            AppearanceSettings(
+                animation_id="minimal_subtitles",
+                border_mode="off",
+                show_lyrics=False,
+            )
+        )
+        overlay.resize(1280, 720)
+        line = Line(words=[Word("Hidden", 1000, 1600)], start_ms=1000, end_ms=1600)
+        overlay.set_lines([line])
+        overlay.set_state(line, 1200)
+
+        canvas = QImage(1280, 720, QImage.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        overlay.render(canvas)
+        assert canvas.pixelColor(640, int(720 * 0.86)).alpha() == 0
+        overlay.close()
 
     def test_minimal_subtitles_clears_docked_playback_center_and_avoids_duplication(self, qapp):
         overlay = ConstellationOverlay(
@@ -601,8 +641,48 @@ class TestAnimatedProgressBarHelpers:
         bar.resize(320, 18)
         bar.set_theme_colors("#208aff", "#74a4ff", 90)
         bar.set_playback(90000, 180000, True)
+        bar.set_interactive(True)
+        seeks = []
+        bar.seek_requested.connect(seeks.append)
+
+        # Click middle of the bar -> seeks near 90000ms.
+        mid = QPointF(160.0, 9.0)
+        bar.mousePressEvent(
+            QMouseEvent(QEvent.MouseButtonPress, mid, mid, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+        )
+        bar.mouseReleaseEvent(
+            QMouseEvent(QEvent.MouseButtonRelease, mid, mid, Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
+        )
+        assert len(seeks) == 1
+        assert 80000 <= seeks[0] <= 100000
+
         img = QImage(320, 18, QImage.Format_ARGB32_Premultiplied)
         img.fill(0)
         bar.render(img)
         assert img.pixelColor(160, 9).alpha() > 0
         bar.close()
+
+    def test_beat_glow_respects_single_hue_brightness_and_thickness(self, qapp):
+        from constellation.ui.beat_glow import BeatGlowRenderer
+
+        s_single = AppearanceSettings(
+            border_primary_hex="#ff8040",
+            border_secondary_hex="#00ff00",
+            border_gradient_mode="single",
+            border_primary_brightness=50,
+            border_thickness=90,
+        )
+        renderer = BeatGlowRenderer(s_single)
+        # In single-hue mode secondary palette color is derived from primary, not green #00ff00.
+        assert renderer._palette[2].green() < 120
+        assert renderer._palette[0].red() < 200
+
+        overlay = ConstellationOverlay(s_single)
+        overlay.resize(640, 360)
+        overlay.set_playback_meta(180000, True, 45000)
+        overlay.set_state(Line(words=[Word("Glow", 44000, 46000)], start_ms=44000, end_ms=46000), 45000)
+        img = QImage(640, 360, QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        overlay.render(img)
+        assert img.pixelColor(0, 180).alpha() > 0
+        overlay.close()

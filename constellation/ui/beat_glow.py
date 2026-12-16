@@ -11,6 +11,7 @@ from PySide6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen, QRad
 
 from constellation.config.models import AppearanceSettings
 from constellation.services.lyrics_service import Line, Word
+from constellation.ui.themes import scale_hex_brightness
 
 _RIM_STOP_COUNT = 36
 _RIM_TRIG: Tuple[Tuple[float, float, float], ...] = tuple(
@@ -57,6 +58,9 @@ class BeatGlowRenderer:
         self._lobe_positions: List[float] = [0.08, 0.42, 0.74]
         self._lobe_hues: List[float] = [0.05, 0.38, 0.72]
         self._palette: Tuple[QColor, QColor, QColor, QColor] = ()  # type: ignore[assignment]
+        self._audio_active: bool = False
+        self._audio_bass: float = 0.0
+        self._audio_beat_pulse: float = 0.0
         self.set_appearance(settings)
 
     @staticmethod
@@ -104,8 +108,15 @@ class BeatGlowRenderer:
         self._tempo_bpm = max(64.0, min(152.0, float(bpm)))
 
     def set_appearance(self, settings: AppearanceSettings) -> None:
-        c_primary = QColor(settings.border_primary_hex)
-        c_secondary = QColor(settings.border_secondary_hex)
+        c_primary = scale_hex_brightness(
+            settings.border_primary_hex, settings.border_primary_brightness
+        )
+        if settings.border_gradient_mode == "single":
+            c_secondary = QColor(c_primary).darker(115)
+        else:
+            c_secondary = scale_hex_brightness(
+                settings.border_secondary_hex, settings.border_secondary_brightness
+            )
         c_mid = QColor(
             (c_primary.red() + c_secondary.red()) // 2,
             (c_primary.green() + c_secondary.green()) // 2,
@@ -113,6 +124,10 @@ class BeatGlowRenderer:
         )
         c_bright = c_primary.lighter(118)
         self._palette = (c_primary, c_mid, c_secondary, c_bright)
+        if not settings.audio_reactive_beat:
+            self._audio_active = False
+            self._audio_bass = 0.0
+            self._audio_beat_pulse = 0.0
 
     def reset_line_seed(self, line: Optional[Line]) -> None:
         if line:
@@ -203,8 +218,27 @@ class BeatGlowRenderer:
         nxt = (idx + 1) % len(palette)
         return _blend_colors(palette[idx], palette[nxt], scaled - int(scaled))
 
+    def set_audio_levels(
+        self,
+        bass: float,
+        beat_pulse: float,
+        active: bool,
+    ) -> None:
+        """Supply live WASAPI loopback bass/beat pulse values; falls back smoothly if inactive."""
+        self._audio_active = bool(active)
+        if active:
+            self._audio_bass = max(0.0, min(1.0, float(bass)))
+            self._audio_beat_pulse = max(0.0, min(1.0, float(beat_pulse)))
+        else:
+            self._audio_bass = 0.0
+            self._audio_beat_pulse = 0.0
+
     def _compute_beat_pulse(self, line: Optional[Line], progress_ms: int) -> float:
-        return compute_beat_pulse(line, progress_ms, self._tempo_bpm)
+        lyric_pulse = compute_beat_pulse(line, progress_ms, self._tempo_bpm)
+        if not self._audio_active:
+            return lyric_pulse
+        live_drive = min(1.0, self._audio_beat_pulse * 0.85 + self._audio_bass * 0.28)
+        return max(live_drive, lyric_pulse * 0.25)
 
     @staticmethod
     def _rect_perimeter_point(s: float, w: int, h: int) -> QPointF:
@@ -244,6 +278,9 @@ class BeatGlowRenderer:
         t_sec = progress_ms / 1000.0
         beat = self._compute_beat_pulse(line, progress_ms)
         intensity_mult = settings.glow_intensity / 100.0
+        thickness_norm = max(0.20, min(1.0, settings.border_thickness / 100.0))
+        lobe_reach_mult = 0.78 + 0.44 * thickness_norm
+        rim_width_mult = 0.55 + 0.90 * thickness_norm
         cx, cy = w * 0.5, h * 0.5
 
         lobe_specs = (
@@ -265,8 +302,8 @@ class BeatGlowRenderer:
             pt, tangent_deg = self._perimeter_pose(sway_s, w, h)
             r, g, b = self._hue_rgb(hue_pos + t_sec * 0.04)
 
-            rx = long_base * (rx_ratio + 0.05 * beat)
-            ry = short_base * (ry_ratio + 0.042 * beat)
+            rx = long_base * (rx_ratio + 0.05 * beat) * lobe_reach_mult
+            ry = short_base * (ry_ratio + 0.042 * beat) * lobe_reach_mult
             peak_a = int(min(255, alpha_peak * (0.72 + 0.34 * beat) * intensity_mult))
 
             grad = QRadialGradient(QPointF(0.0, 0.0), 1.0)
@@ -310,7 +347,7 @@ class BeatGlowRenderer:
                 rr, gg, bb, aa = 20, 90, 255, 0
             rim_grad.setColorAt(qt_pos, QColor(rr, gg, bb, aa))
 
-        painter.setPen(QPen(QBrush(rim_grad), 2.2 + 1.0 * beat))
+        painter.setPen(QPen(QBrush(rim_grad), (2.2 + 1.0 * beat) * rim_width_mult))
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(QRectF(0.75, 0.75, max(1.0, w - 1.5), max(1.0, h - 1.5)))
         painter.restore()

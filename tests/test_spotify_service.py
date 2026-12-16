@@ -308,3 +308,52 @@ class TestPlaybackSyncWorkerMetadata:
         assert statuses == [expected_status, expected_status]
         assert meta_events == [("trk_1", lyrics_result.is_synced, lyrics_result.is_instrumental)]
         assert lines_events == [("trk_1", lyrics_result.lines)]
+
+
+class TestPlaybackDeviceVolumeAndSeek:
+    def test_parses_device_volume_from_current_playback_and_dispatches_seek_volume(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        calls = []
+
+        class FakeSp:
+            def current_playback(self):
+                return {
+                    "progress_ms": 12000,
+                    "is_playing": True,
+                    "device": {
+                        "volume_percent": 68,
+                        "supports_volume": True,
+                        "type": "Computer",
+                    },
+                    "item": {
+                        "id": "trk_vol",
+                        "name": "Horizon",
+                        "artists": [{"name": "Starlo"}],
+                        "duration_ms": 180000,
+                        "album": {"images": []},
+                    },
+                }
+
+            def seek_track(self, pos_ms: int):
+                calls.append(("seek", pos_ms))
+
+            def volume(self, pct: int):
+                calls.append(("volume", pct))
+
+        client = object.__new__(SpotifyClient)
+        client._sp = FakeSp()
+        state = client.get_playback()
+        assert state is not None
+        assert state.volume_percent == 68
+        assert state.supports_volume is True
+        assert state.device_type == "Computer"
+
+        from constellation.services.spotify_service import PlaybackCommandWorker
+
+        monkeypatch.setattr("constellation.services.spotify_service.SpotifyClient", lambda *_a, **_kw: client)
+        seek_worker = PlaybackCommandWorker(SpotifyCredentials("cid", "sec"), ".cache", "seek", value=45000)
+        seek_worker.run()
+        vol_worker = PlaybackCommandWorker(SpotifyCredentials("cid", "sec"), ".cache", "volume", value=120)
+        vol_worker.run()
+        assert calls == [("seek", 45000), ("volume", 100)]

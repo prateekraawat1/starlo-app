@@ -225,8 +225,23 @@ class ConstellationOverlay(QWidget):
         eff = self._effective_settings()
         self._beat_glow.set_appearance(eff)
         self._beat_visualizer.set_appearance(eff)
+        if not settings.audio_reactive_beat:
+            self._beat_glow.set_audio_levels(0.0, 0.0, False)
+            self._beat_visualizer.set_audio_levels(0.0, (), False)
         self._sync_cached_theme()
         self.update()
+
+    def set_audio_levels(
+        self,
+        bass: float,
+        beat_pulse: float,
+        bands: tuple[float, ...],
+        active: bool,
+    ) -> None:
+        """Supply live WASAPI audio beat energy & FFT bands to overlay visualizers."""
+        use_audio = bool(active) and self._settings.audio_reactive_beat
+        self._beat_glow.set_audio_levels(bass, beat_pulse, use_audio)
+        self._beat_visualizer.set_audio_levels(beat_pulse, bands, use_audio)
 
     def set_lines(self, lines: List[Line]) -> None:
         """Provide the full synced track lines for multi-line modes and tempo estimation."""
@@ -275,8 +290,23 @@ class ConstellationOverlay(QWidget):
         eff = self._effective_settings()
         self._beat_glow.set_appearance(eff)
         self._beat_visualizer.set_appearance(eff)
+        if not eff.audio_reactive_beat:
+            self._beat_glow.set_audio_levels(0.0, 0.0, False)
+            self._beat_visualizer.set_audio_levels(0.0, (), False)
         self._sync_cached_theme()
         self.update()
+
+    def set_audio_levels(
+        self,
+        bass: float,
+        beat_pulse: float,
+        bands: tuple[float, ...],
+        active: bool,
+    ) -> None:
+        """Supply live WASAPI audio beat energy & FFT bands to overlay visualizers."""
+        use_audio = bool(active) and self._settings.audio_reactive_beat
+        self._beat_glow.set_audio_levels(bass, beat_pulse, use_audio)
+        self._beat_visualizer.set_audio_levels(beat_pulse, bands, use_audio)
 
     def set_idle_fade(self, factor: float) -> None:
         """Set overall overlay opacity multiplier clamped to [0.0, 1.0]."""
@@ -546,6 +576,11 @@ class ConstellationOverlay(QWidget):
         painter.drawPixmap(0, 0, self._ensure_bg_stars_pixmap(w, h, bg_alpha))
 
         self._draw_beat_layers(painter, w, h)
+
+        if not self._settings.show_lyrics:
+            if self._bottom_dock_clearance_px == 0:
+                self._draw_album_info_card(painter, w, h)
+            return
 
         self._draw_constellation_fade_out(painter)
 
@@ -1017,6 +1052,11 @@ class ConstellationOverlay(QWidget):
 
         self._draw_beat_layers(painter, w, h)
 
+        if not self._settings.show_lyrics:
+            if self._bottom_dock_clearance_px == 0:
+                self._draw_album_info_card(painter, w, h)
+            return
+
         if self._line and self._line.words:
             self._draw_kinetic_line(
                 painter,
@@ -1315,7 +1355,11 @@ class ConstellationOverlay(QWidget):
 
         painter.fillRect(self.rect(), QColor(8, 10, 16, int(255 * bg_opacity)))
 
-        breathe = self._ambient_zoom(1.095, 0.08, 0.42)
+        breathe = self._ambient_zoom(
+            1.06 if not self._settings.show_lyrics else 1.095,
+            0.11 if not self._settings.show_lyrics else 0.08,
+            0.48 if not self._settings.show_lyrics else 0.42,
+        )
         art_pix = self._ensure_blurred_album_art(w, h)
         fading = (
             self._prev_blurred_art_pixmap is not None
@@ -1354,9 +1398,21 @@ class ConstellationOverlay(QWidget):
             painter.fillRect(self.rect(), fallback)
 
         # Cached dark moody scrim + vignette so floating typography stays crisp over bright album covers.
-        painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
+        # In pure Motion Artwork mode (`show_lyrics=False`), lighten the center scrim so the breathing art shines.
+        if self._settings.show_lyrics:
+            painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
+        else:
+            painter.save()
+            painter.setOpacity(painter.opacity() * 0.38)
+            painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
+            painter.restore()
 
         self._draw_beat_layers(painter, w, h)
+
+        if not self._settings.show_lyrics:
+            if self._bottom_dock_clearance_px == 0:
+                self._draw_album_info_card(painter, w, h)
+            return
 
         if self._prev_line is not None and self._prev_line is not self._line:
             handoff_ms = (
@@ -1614,6 +1670,9 @@ class ConstellationOverlay(QWidget):
         header_top = max(36.0, h * 0.065)
         lyrics_min_y = self._draw_karaoke_header(painter, col_left, header_top, col_w)
 
+        if not self._settings.show_lyrics:
+            return
+
         lines_source = self._all_lines if self._all_lines else ([self._line] if self._line else [])
         if not lines_source:
             if self._is_instrumental:
@@ -1734,6 +1793,9 @@ class ConstellationOverlay(QWidget):
         w, h = self.width(), self.height()
         # Keep the center of the screen completely clear; only draw perimeter Beat Glow.
         self._draw_beat_layers(painter, w, h)
+
+        if not self._settings.show_lyrics:
+            return
 
         if not self._line or not self._line.words:
             if self._is_instrumental and not self._all_lines:

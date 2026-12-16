@@ -24,7 +24,7 @@ from constellation.config.models import DEFAULT_REDIRECT_URI, SpotifyCredentials
 from constellation.services.lyrics_service import LyricsService
 
 SCOPES = "user-read-currently-playing user-read-playback-state user-modify-playback-state"
-PlaybackAction = Literal["previous", "next", "pause", "resume"]
+PlaybackAction = Literal["previous", "next", "pause", "resume", "seek", "volume"]
 _MAX_ART_BYTES = 5 * 1024 * 1024  # 5 MiB cap for album art downloads
 _TRUSTED_ART_SUFFIXES = (".scdn.co", ".spotifycdn.com")
 _TRUSTED_ART_EXACT = frozenset({"scdn.co", "spotifycdn.com"})
@@ -100,6 +100,9 @@ class PlaybackState:
     fetched_at: float
     album_art_url: str = ""
     album_name: str = ""
+    volume_percent: Optional[int] = None
+    supports_volume: bool = False
+    device_type: str = ""
 
 
 class SpotifyClient:
@@ -153,7 +156,10 @@ class SpotifyClient:
 
     def get_playback(self) -> Optional[PlaybackState]:
         t_before = time.monotonic()
-        data = self._sp.current_user_playing_track()
+        if hasattr(self._sp, "current_playback"):
+            data = self._sp.current_playback()
+        else:
+            data = self._sp.current_user_playing_track()
         t_after = time.monotonic()
         # Midpoint approximates when Spotify sampled `progress_ms`, avoiding full-RTT lag.
         sampled_at = t_before + 0.5 * max(0.0, t_after - t_before)
@@ -194,6 +200,16 @@ class SpotifyClient:
             )
             art_url = str(best_img.get("url") or "")
 
+        device = data.get("device") if isinstance(data.get("device"), dict) else {}
+        raw_vol = device.get("volume_percent")
+        volume_percent = (
+            max(0, min(100, int(raw_vol)))
+            if isinstance(raw_vol, (int, float)) and not isinstance(raw_vol, bool)
+            else None
+        )
+        supports_volume = bool(device.get("supports_volume", volume_percent is not None))
+        device_type = str(device.get("type") or "")
+
         return PlaybackState(
             track_id=track_id,
             track_name=track_name,
@@ -204,6 +220,9 @@ class SpotifyClient:
             fetched_at=sampled_at,
             album_art_url=art_url,
             album_name=album_name,
+            volume_percent=volume_percent,
+            supports_volume=supports_volume,
+            device_type=device_type,
         )
 
     def previous_track(self) -> None:
@@ -217,6 +236,12 @@ class SpotifyClient:
 
     def resume_playback(self) -> None:
         self._sp.start_playback()
+
+    def seek_to_position(self, position_ms: int) -> None:
+        self._sp.seek_track(max(0, int(position_ms)))
+
+    def set_volume(self, volume_percent: int) -> None:
+        self._sp.volume(max(0, min(100, int(volume_percent))))
 
     @staticmethod
     def estimated_progress_ms(state: PlaybackState) -> int:
@@ -268,11 +293,13 @@ class PlaybackCommandWorker(QThread):
         creds: SpotifyCredentials,
         cache_path: str,
         action: PlaybackAction,
+        value: Optional[int] = None,
     ):
         super().__init__()
         self._creds = creds
         self._cache_path = cache_path
         self._action = action
+        self._value = value
 
     def run(self) -> None:
         try:
@@ -290,6 +317,10 @@ class PlaybackCommandWorker(QThread):
                 client.pause_playback()
             elif self._action == "resume":
                 client.resume_playback()
+            elif self._action == "seek":
+                client.seek_to_position(int(self._value or 0))
+            elif self._action == "volume":
+                client.set_volume(int(self._value or 0))
             else:
                 raise ValueError(f"Unsupported Spotify playback action: {self._action}")
         except Exception as exc:

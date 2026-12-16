@@ -165,6 +165,8 @@ class TestLauncherWindow:
         assert win.album_sync_check.isChecked() is True
         assert win.show_album_card_check.isChecked() is False
         assert win.show_progress_bar_check.isChecked() is True
+        assert win.show_lyrics_check.isChecked() is True
+        assert win.keep_awake_check.isChecked() is False
         assert win.lyric_offset_slider.value() == -250
         assert win.lyric_offset_val_lbl.text() == "-0.25s"
         assert win.lyric_offset_val_lbl.minimumWidth() >= 36
@@ -184,6 +186,8 @@ class TestLauncherWindow:
         win.album_sync_check.setChecked(False)
         win.show_album_card_check.setChecked(True)
         win.show_progress_bar_check.setChecked(False)
+        win.show_lyrics_check.setChecked(False)
+        win.keep_awake_check.setChecked(True)
         win.lyric_offset_slider.setValue(350)
         fade_15_idx = win.auto_fade_combo.findData(15)
         assert fade_15_idx >= 0
@@ -196,6 +200,8 @@ class TestLauncherWindow:
         assert latest.album_sync_colors is False
         assert latest.show_album_card is True
         assert latest.show_progress_bar is False
+        assert latest.show_lyrics is False
+        assert latest.keep_screen_awake is True
         assert latest.lyric_offset_ms == 350
         assert win.lyric_offset_val_lbl.text() == "+0.35s"
         assert latest.auto_fade_paused_sec == 15
@@ -373,4 +379,35 @@ class TestLauncherWindow:
         win.set_now_playing_status("Waiting for Spotify playback")
         assert win.now_playing_progress.isHidden()
         assert win.play_pause_btn.isHidden()
+        win.close()
+
+    def test_customize_rim_controls_and_light_theme_toggle(self, qapp, tmp_path: Path):
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        emitted: list[AppearanceSettings] = []
+        win.settings_changed.connect(emitted.append)
+
+        assert win.theme_toggle_btn.text() == "Light"
+        win.theme_toggle_btn.click()
+        assert emitted[-1].launcher_theme == "light"
+        assert win.theme_toggle_btn.text() == "Dark"
+        assert win.shell._theme_mode == "light"
+
+        idx_single = win.border_gradient_combo.findData("single")
+        assert idx_single >= 0
+        win.border_gradient_combo.setCurrentIndex(idx_single)
+        assert emitted[-1].border_gradient_mode == "single"
+        assert not win.border_b_swatch.isEnabled()
+        assert not win.border_b_brightness_slider.isEnabled()
+
+        win.border_thickness_slider.setValue(82)
+        win.border_a_brightness_slider.setValue(64)
+        assert emitted[-1].border_thickness == 82
+        assert emitted[-1].border_primary_brightness == 64
+        assert win.border_thickness_val_lbl.text() == "82%"
+        assert win.border_a_brightness_lbl.text() == "64%"
+
         win.close()

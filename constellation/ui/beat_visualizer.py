@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import (
@@ -46,6 +46,9 @@ class BeatVisualizerRenderer:
         self._c_secondary = QColor()
         self._c_star = QColor()
         self._c_line = QColor()
+        self._audio_active: bool = False
+        self._audio_beat_pulse: float = 0.0
+        self._audio_bands: Tuple[float, ...] = ()
         self._renderers: Dict[
             str, Callable[[QPainter, int, int, List[float], float, float, float], None]
         ] = {
@@ -69,6 +72,21 @@ class BeatVisualizerRenderer:
         self._c_star = QColor(settings.star_color_hex)
         self._c_line = QColor(settings.line_color_hex)
 
+    def set_audio_levels(
+        self,
+        beat_pulse: float,
+        bands: Sequence[float],
+        active: bool,
+    ) -> None:
+        """Supply live WASAPI loopback frequency bands; disables override when `active` is False."""
+        self._audio_active = bool(active) and len(bands) >= 4
+        if self._audio_active:
+            self._audio_beat_pulse = max(0.0, min(1.0, float(beat_pulse)))
+            self._audio_bands = tuple(max(0.08, min(1.0, float(b))) for b in bands)
+        else:
+            self._audio_beat_pulse = 0.0
+            self._audio_bands = ()
+
     @staticmethod
     def _speed_multiplier(starlight_speed: str) -> float:
         if starlight_speed == "relaxed":
@@ -87,6 +105,20 @@ class BeatVisualizerRenderer:
         """Compute `count` normalized [0.08, 1.0] beat-reactive band amplitudes."""
         if count <= 0:
             return []
+
+        if self._audio_active and len(self._audio_bands) >= 4:
+            src = self._audio_bands
+            src_len = len(src)
+            denom = max(1, count - 1)
+            out: List[float] = []
+            for i in range(count):
+                pos = (i / denom) * (src_len - 1)
+                lo = int(pos)
+                hi = min(src_len - 1, lo + 1)
+                frac = pos - lo
+                val = src[lo] + (src[hi] - src[lo]) * frac
+                out.append(max(0.08, min(1.0, val)))
+            return out
 
         beat = compute_beat_pulse(line, progress_ms, self._tempo_bpm)
         t_sec = (progress_ms / 1000.0) * self._speed_multiplier(starlight_speed)
@@ -146,10 +178,20 @@ class BeatVisualizerRenderer:
             return
 
         t_sec = (progress_ms / 1000.0) * self._speed_multiplier(settings.starlight_speed)
-        beat = compute_beat_pulse(line, progress_ms, self._tempo_bpm)
+        beat = (
+            self._audio_beat_pulse
+            if self._audio_active and settings.audio_reactive_beat
+            else compute_beat_pulse(line, progress_ms, self._tempo_bpm)
+        )
         intensity = max(0.2, min(1.0, settings.glow_intensity / 100.0))
         band_count = 64 if mode == "border_bars" else (_ORBIT_COUNT if mode == "radial_orbit" else 40)
-        bands = self.compute_band_levels(band_count, line, progress_ms, settings.starlight_speed)
+        if settings.audio_reactive_beat:
+            bands = self.compute_band_levels(band_count, line, progress_ms, settings.starlight_speed)
+        else:
+            prev_active = self._audio_active
+            self._audio_active = False
+            bands = self.compute_band_levels(band_count, line, progress_ms, settings.starlight_speed)
+            self._audio_active = prev_active
 
         painter.save()
         renderer(painter, w, h, bands, beat, intensity, t_sec)

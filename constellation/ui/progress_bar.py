@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from typing import Optional
 
-from PySide6.QtCore import Qt, QPointF, QRectF, QSize
+from PySide6.QtCore import Qt, QPointF, QRectF, QSize, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -15,7 +15,7 @@ from PySide6.QtGui import (
     QPen,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QPushButton, QSizePolicy, QToolTip, QWidget
 
 
 def format_time_ms(ms: int) -> str:
@@ -38,35 +38,38 @@ def paint_animated_progress_bar(
     accent_color: QColor,
     glow_intensity: float = 0.85,
     draw_playhead: bool = True,
+    hovered: bool = False,
 ) -> None:
     """Paint an animated, glowing Spotify / Apple Music style progress track inside `rect`."""
     if rect.width() <= 2.0 or rect.height() <= 0.5:
         return
 
     frac = max(0.0, min(1.0, progress_ms / duration_ms)) if duration_ms > 0 else 0.0
-    bar_h = rect.height()
+    bar_h = rect.height() * (1.28 if hovered else 1.0)
+    top_y = rect.center().y() - bar_h * 0.5
+    track_rect = QRectF(rect.left(), top_y, rect.width(), bar_h)
     radius = bar_h * 0.5
-    cy = rect.center().y()
+    cy = track_rect.center().y()
     intensity = max(0.2, min(1.0, float(glow_intensity)))
 
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing, True)
 
     track_path = QPainterPath()
-    track_path.addRoundedRect(rect, radius, radius)
-    painter.fillPath(track_path, QColor(255, 255, 255, 34))
-    painter.setPen(QPen(QColor(255, 255, 255, 18), 0.75))
+    track_path.addRoundedRect(track_rect, radius, radius)
+    painter.fillPath(track_path, QColor(255, 255, 255, 48 if hovered else 34))
+    painter.setPen(QPen(QColor(255, 255, 255, 28 if hovered else 18), 0.75))
     painter.setBrush(Qt.NoBrush)
     painter.drawPath(track_path)
 
     if frac > 0.001:
-        fill_w = max(bar_h, rect.width() * frac)
-        fill_rect = QRectF(rect.left(), rect.top(), min(rect.width(), fill_w), bar_h)
+        fill_w = max(bar_h, track_rect.width() * frac)
+        fill_rect = QRectF(track_rect.left(), track_rect.top(), min(track_rect.width(), fill_w), bar_h)
         fill_path = QPainterPath()
         fill_path.addRoundedRect(fill_rect, radius, radius)
 
-        tip_x = rect.left() + rect.width() * frac
-        tip_x = max(rect.left() + radius, min(rect.right() - radius, tip_x))
+        tip_x = track_rect.left() + track_rect.width() * frac
+        tip_x = max(track_rect.left() + radius, min(track_rect.right() - radius, tip_x))
 
         # Subtle ambient glow under the active portion and playhead.
         if is_playing or intensity > 0.35:
@@ -133,7 +136,8 @@ def paint_animated_progress_bar(
 
         if draw_playhead:
             pulse = 1.0 + 0.14 * math.sin(progress_ms / 240.0) if is_playing else 0.88
-            orb_r = max(3.0, bar_h * 0.92) * pulse
+            hover_boost = 1.24 if hovered else 1.0
+            orb_r = max(3.0, bar_h * 0.92) * pulse * hover_boost
             painter.setPen(Qt.NoPen)
             painter.setBrush(
                 QColor(
@@ -163,6 +167,7 @@ def paint_progress_with_timestamps(
     timestamp_font: Optional[QFont] = None,
     timestamp_color: Optional[QColor] = None,
     bar_height: float = 4.2,
+    hovered: bool = False,
 ) -> None:
     """Paint the animated progress bar paired with elapsed and total timestamps."""
     if rect.width() <= 20.0 or duration_ms <= 0:
@@ -213,6 +218,7 @@ def paint_progress_with_timestamps(
                 accent_color,
                 glow_intensity=glow_intensity,
                 draw_playhead=True,
+                hovered=hovered,
             )
     else:
         bar_rect = QRectF(rect.left(), rect.top() + 2.0, rect.width(), bar_height)
@@ -226,6 +232,7 @@ def paint_progress_with_timestamps(
             accent_color,
             glow_intensity=glow_intensity,
             draw_playhead=True,
+            hovered=hovered,
         )
         lbl_top = bar_rect.bottom() + 3.0
         lbl_h = max(12.0, rect.bottom() - lbl_top)
@@ -342,6 +349,67 @@ def draw_media_glyph(
             y = cy + (-0.25 if row_idx == 0 else 0.25) * size
             painter.drawLine(QPointF(cx - r * 0.72, y), QPointF(cx + r * 0.72, y))
             painter.drawEllipse(QPointF(cx + knob_u * size, y), r * 0.18, r * 0.18)
+    elif kind in ("rewind15", "forward15"):
+        direction = -1.0 if kind == "rewind15" else 1.0
+        pen = QPen(color, max(1.4, size * 0.11), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        arc_r = r * 0.72
+        arc_rect = QRectF(cx - arc_r, cy - arc_r, arc_r * 2.0, arc_r * 2.0)
+        if direction < 0:
+            painter.drawArc(arc_rect, 110 * 16, 235 * 16)
+            tip_x = cx - arc_r * 0.34
+            tip_y = cy - arc_r * 0.94
+            arrow = QPainterPath()
+            arrow.moveTo(tip_x + 3.2, tip_y - 2.6)
+            arrow.lineTo(tip_x - 1.5, tip_y + 0.5)
+            arrow.lineTo(tip_x + 2.6, tip_y + 3.4)
+            painter.drawPath(arrow)
+        else:
+            painter.drawArc(arc_rect, 70 * 16, -235 * 16)
+            tip_x = cx + arc_r * 0.34
+            tip_y = cy - arc_r * 0.94
+            arrow = QPainterPath()
+            arrow.moveTo(tip_x - 3.2, tip_y - 2.6)
+            arrow.lineTo(tip_x + 1.5, tip_y + 0.5)
+            arrow.lineTo(tip_x - 2.6, tip_y + 3.4)
+            painter.drawPath(arrow)
+        num_font = QFont("Segoe UI Variable", max(6, int(round(size * 0.42))), QFont.Bold)
+        painter.setFont(num_font)
+        painter.setPen(color)
+        painter.drawText(QRectF(cx - r, cy - r * 0.45, size, r * 1.05), Qt.AlignCenter, "15")
+    elif kind in ("volume_high", "volume_low", "volume_mute"):
+        speaker = QPainterPath()
+        speaker.moveTo(cx - r * 0.65, cy - r * 0.28)
+        speaker.lineTo(cx - r * 0.25, cy - r * 0.28)
+        speaker.lineTo(cx + r * 0.14, cy - r * 0.62)
+        speaker.lineTo(cx + r * 0.14, cy + r * 0.62)
+        speaker.lineTo(cx - r * 0.25, cy + r * 0.28)
+        speaker.lineTo(cx - r * 0.65, cy + r * 0.28)
+        speaker.closeSubpath()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(color)
+        painter.drawPath(speaker)
+        pen = QPen(color, max(1.3, size * 0.10), Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        if kind == "volume_mute":
+            x0, x1 = cx + r * 0.32, cx + r * 0.72
+            y0, y1 = cy - r * 0.24, cy + r * 0.24
+            painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+            painter.drawLine(QPointF(x1, y0), QPointF(x0, y1))
+        else:
+            r1 = r * 0.34
+            painter.drawArc(QRectF(cx + r * 0.02, cy - r1, r1 * 2.0, r1 * 2.0), -48 * 16, 96 * 16)
+            if kind == "volume_high":
+                r2 = r * 0.62
+                painter.drawArc(QRectF(cx - r * 0.12, cy - r2, r2 * 2.0, r2 * 2.0), -52 * 16, 104 * 16)
+    elif kind == "lyrics":
+        pen = QPen(color, max(1.4, size * 0.11), Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(pen)
+        painter.drawLine(QPointF(cx - r * 0.60, cy - r * 0.42), QPointF(cx + r * 0.60, cy - r * 0.42))
+        painter.drawLine(QPointF(cx - r * 0.60, cy), QPointF(cx + r * 0.60, cy))
+        painter.drawLine(QPointF(cx - r * 0.60, cy + r * 0.42), QPointF(cx + r * 0.22, cy + r * 0.42))
     elif kind == "close":
         pen = QPen(color, max(1.5, size * 0.13), Qt.SolidLine, Qt.RoundCap)
         painter.setPen(pen)
@@ -452,7 +520,9 @@ class MediaIconButton(QPushButton):
 
 
 class AnimatedProgressBar(QWidget):
-    """Animated Spotify / Apple Music style song progress bar widget."""
+    """Animated Spotify / Apple Music style song progress bar widget with optional seek scrubbing."""
+
+    seek_requested = Signal(int)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -464,15 +534,28 @@ class AnimatedProgressBar(QWidget):
         self._glow_intensity: float = 0.85
         self._timestamp_font = QFont("Segoe UI Variable", 8, QFont.DemiBold)
         self._timestamp_color = QColor(210, 224, 248, 195)
+        self._interactive: bool = False
+        self._hovered: bool = False
+        self._dragging: bool = False
+        self._drag_ms: int = 0
         self.setFixedHeight(18)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAccessibleName("Song progress bar")
+
+    def set_interactive(self, interactive: bool) -> None:
+        self._interactive = bool(interactive)
+        self.setMouseTracking(self._interactive)
+        self.setCursor(Qt.PointingHandCursor if self._interactive else Qt.ArrowCursor)
+        self.update()
+
+    def is_interactive(self) -> bool:
+        return self._interactive
 
     def set_playback(self, progress_ms: int, duration_ms: int, is_playing: bool) -> None:
         self._progress_ms = max(0, int(progress_ms))
         self._duration_ms = max(0, int(duration_ms))
         self._is_playing = bool(is_playing)
-        if self._duration_ms > 0:
+        if self._duration_ms > 0 and not self._dragging:
             self.setToolTip(
                 f"{format_time_ms(self._progress_ms)} / {format_time_ms(self._duration_ms)}"
             )
@@ -486,14 +569,97 @@ class AnimatedProgressBar(QWidget):
         self._glow_intensity = max(0.2, min(1.0, glow_intensity / 100.0))
         self.update()
 
+    def _bar_bounds_x(self) -> tuple[float, float]:
+        fm = QFontMetricsF(self._timestamp_font)
+        elapsed_txt = format_time_ms(self._drag_ms if self._dragging else self._progress_ms)
+        total_txt = format_time_ms(self._duration_ms)
+        elapsed_w = max(fm.horizontalAdvance(elapsed_txt), fm.horizontalAdvance("0:00"))
+        total_w = max(fm.horizontalAdvance(total_txt), fm.horizontalAdvance("0:00"))
+        gap = 9.0
+        bar_left = elapsed_w + gap
+        bar_right = float(self.width()) - total_w - gap
+        return bar_left, bar_right
+
+    def _ms_from_pos_x(self, x: float) -> Optional[int]:
+        if self._duration_ms <= 0:
+            return None
+        bar_left, bar_right = self._bar_bounds_x()
+        span = bar_right - bar_left
+        if span <= 8.0:
+            return None
+        frac = max(0.0, min(1.0, (x - bar_left) / span))
+        return int(round(frac * self._duration_ms))
+
+    def enterEvent(self, event) -> None:
+        if self._interactive:
+            self._hovered = True
+            self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self._hovered:
+            self._hovered = False
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if (
+            self._interactive
+            and event.button() == Qt.LeftButton
+            and self._duration_ms > 0
+        ):
+            target_ms = self._ms_from_pos_x(event.position().x())
+            if target_ms is not None:
+                self._dragging = True
+                self._drag_ms = target_ms
+                self.update()
+                QToolTip.showText(
+                    event.globalPosition().toPoint(),
+                    format_time_ms(target_ms),
+                    self,
+                )
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._interactive and self._duration_ms > 0:
+            target_ms = self._ms_from_pos_x(event.position().x())
+            if target_ms is not None:
+                if self._dragging:
+                    self._drag_ms = target_ms
+                    self.update()
+                QToolTip.showText(
+                    event.globalPosition().toPoint(),
+                    format_time_ms(target_ms),
+                    self,
+                )
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._dragging and event.button() == Qt.LeftButton:
+            target_ms = self._ms_from_pos_x(event.position().x())
+            if target_ms is None:
+                target_ms = self._drag_ms
+            self._dragging = False
+            self._progress_ms = target_ms
+            self.update()
+            self.seek_requested.emit(target_ms)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     def paintEvent(self, _event) -> None:
         if self._duration_ms <= 0:
             return
+        display_ms = self._drag_ms if self._dragging else self._progress_ms
         painter = QPainter(self)
         paint_progress_with_timestamps(
             painter,
             QRectF(self.rect()),
-            self._progress_ms,
+            display_ms,
             self._duration_ms,
             self._is_playing,
             self._primary_color,
@@ -503,4 +669,5 @@ class AnimatedProgressBar(QWidget):
             timestamp_font=self._timestamp_font,
             timestamp_color=self._timestamp_color,
             bar_height=4.5,
+            hovered=self._interactive and (self._hovered or self._dragging),
         )

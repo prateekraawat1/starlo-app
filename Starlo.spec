@@ -2,6 +2,10 @@
 from PyInstaller.utils.hooks import collect_submodules
 
 hiddenimports = collect_submodules("constellation")
+try:
+    hiddenimports += collect_submodules("winrt")
+except Exception:
+    pass
 
 a = Analysis(
     ["main.py"],

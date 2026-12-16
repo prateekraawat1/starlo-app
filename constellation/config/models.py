@@ -29,6 +29,9 @@ VALID_BEAT_VISUALIZER_MODES = frozenset({
 VALID_STARLIGHT_SPEEDS = frozenset({"relaxed", "balanced", "snappy"})
 VALID_FONT_SCALES = frozenset({"compact", "standard", "large"})
 VALID_AUTO_FADE_SECONDS = frozenset({0, 15, 30, 60})
+VALID_BORDER_GRADIENT_MODES = frozenset({"dual", "single"})
+VALID_LAUNCHER_THEMES = frozenset({"dark", "light"})
+VALID_PLAYBACK_SOURCES = frozenset({"auto", "smtc", "spotify_api"})
 
 
 def validate_redirect_uri(uri: str) -> tuple[bool, str]:
@@ -162,12 +165,21 @@ class AppearanceSettings:
     glow_intensity: int = 85            # 20..100
     background_opacity: int = 94        # 35..100
     font_scale: str = "standard"        # "compact" | "standard" | "large"
-    target_screen_index: int = 0        # 0..15
+    target_screen_index: int = 0        # -1 (All Displays) | 0..15
     album_sync_colors: bool = False
     auto_fade_paused_sec: int = 30      # 0 (off) | 15 | 30 | 60 (clamped 0..120)
     lyric_offset_ms: int = 0            # -2000..+2000
     show_album_card: bool = True
     show_progress_bar: bool = True
+    show_lyrics: bool = True
+    keep_screen_awake: bool = False
+    border_thickness: int = 50             # 20..100
+    border_gradient_mode: str = "dual"     # "dual" | "single"
+    border_primary_brightness: int = 100   # 30..100
+    border_secondary_brightness: int = 100 # 30..100
+    launcher_theme: str = "dark"           # "dark" | "light"
+    playback_source: str = "auto"          # "auto" | "smtc" | "spotify_api"
+    audio_reactive_beat: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -194,7 +206,7 @@ class AppearanceSettings:
             glow_intensity=_clamped_int(data.get("glow_intensity"), 20, 100, defaults.glow_intensity),
             background_opacity=_clamped_int(data.get("background_opacity"), 35, 100, defaults.background_opacity),
             font_scale=_valid_choice(data.get("font_scale"), VALID_FONT_SCALES, defaults.font_scale),
-            target_screen_index=_clamped_int(data.get("target_screen_index"), 0, 15, defaults.target_screen_index),
+            target_screen_index=_clamped_int(data.get("target_screen_index"), -1, 15, defaults.target_screen_index),
             album_sync_colors=bool(data.get("album_sync_colors", defaults.album_sync_colors)),
             auto_fade_paused_sec=_clamped_int(
                 data.get("auto_fade_paused_sec"), 0, 120, defaults.auto_fade_paused_sec
@@ -202,4 +214,39 @@ class AppearanceSettings:
             lyric_offset_ms=_clamped_int(data.get("lyric_offset_ms"), -2000, 2000, defaults.lyric_offset_ms),
             show_album_card=bool(data.get("show_album_card", defaults.show_album_card)),
             show_progress_bar=bool(data.get("show_progress_bar", defaults.show_progress_bar)),
+            show_lyrics=bool(data.get("show_lyrics", defaults.show_lyrics)),
+            keep_screen_awake=bool(data.get("keep_screen_awake", defaults.keep_screen_awake)),
+            border_thickness=_clamped_int(
+                data.get("border_thickness"), 20, 100, defaults.border_thickness
+            ),
+            border_gradient_mode=_valid_choice(
+                data.get("border_gradient_mode"),
+                VALID_BORDER_GRADIENT_MODES,
+                defaults.border_gradient_mode,
+            ),
+            border_primary_brightness=_clamped_int(
+                data.get("border_primary_brightness"),
+                30,
+                100,
+                defaults.border_primary_brightness,
+            ),
+            border_secondary_brightness=_clamped_int(
+                data.get("border_secondary_brightness"),
+                30,
+                100,
+                defaults.border_secondary_brightness,
+            ),
+            launcher_theme=_valid_choice(
+                data.get("launcher_theme"),
+                VALID_LAUNCHER_THEMES,
+                defaults.launcher_theme,
+            ),
+            playback_source=_valid_choice(
+                data.get("playback_source"),
+                VALID_PLAYBACK_SOURCES,
+                defaults.playback_source,
+            ),
+            audio_reactive_beat=bool(
+                data.get("audio_reactive_beat", defaults.audio_reactive_beat)
+            ),
         )
