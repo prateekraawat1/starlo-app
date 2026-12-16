@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from PySide6.QtCore import QObject, Qt, QTimer
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QAction, QActionGroup, QImage
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from constellation.config.dpapi import CredentialStoreError
@@ -109,6 +109,7 @@ class AppController(QObject):
         self._launcher.seek_requested.connect(self._on_seek_requested)
 
         self._overlay: Optional[ConstellationOverlay] = None
+        self._overlays: List[ConstellationOverlay] = []
         self._control_pill: Optional[OverlayControlPill] = None
         self._playback_center: Optional[PlaybackControlCenter] = None
         self._screen_awake_active: bool = False
@@ -132,12 +133,7 @@ class AppController(QObject):
         self._tray: Optional[QSystemTrayIcon] = None
         self._setup_tray()
 
-    def _setup_tray(self) -> None:
-        if not QSystemTrayIcon.isSystemTrayAvailable():
-            return
-        tray = QSystemTrayIcon(build_app_icon(), self)
-        tray.setToolTip("Starlo")
-
+    def _build_tray_menu(self) -> QMenu:
         menu = QMenu()
         open_action = menu.addAction("Open Setup && Customize")
         open_action.triggered.connect(self.show_launcher)
@@ -147,20 +143,58 @@ class AppController(QObject):
         self._tray_overlay_action = overlay_action
 
         menu.addSeparator()
+
+        self._tray_prev_action = menu.addAction("Previous Track")
+        self._tray_prev_action.triggered.connect(
+            lambda: self._on_playback_action("previous")
+        )
+        self._tray_play_pause_action = menu.addAction("Play / Pause")
+        self._tray_play_pause_action.triggered.connect(self._on_toggle_playback_requested)
+        self._tray_next_action = menu.addAction("Next Track")
+        self._tray_next_action.triggered.connect(
+            lambda: self._on_playback_action("next")
+        )
+
+        self._tray_lyrics_action = menu.addAction("Show Lyrics")
+        self._tray_lyrics_action.setCheckable(True)
+        self._tray_lyrics_action.setChecked(self._settings.show_lyrics)
+        self._tray_lyrics_action.triggered.connect(self._on_toggle_lyrics)
+
+        style_menu = menu.addMenu("Animation Style")
+        style_group = QActionGroup(style_menu)
+        style_group.setExclusive(True)
+        self._tray_style_actions: dict[str, QAction] = {}
+        for opt in ANIMATION_OPTIONS:
+            act = style_menu.addAction(opt.name)
+            act.setCheckable(True)
+            act.setChecked(opt.id == self._settings.animation_id)
+            act.triggered.connect(
+                lambda _checked=False, aid=opt.id: self._on_quick_animation_selected(aid)
+            )
+            style_group.addAction(act)
+            self._tray_style_actions[opt.id] = act
+
+        menu.addSeparator()
         quit_action = menu.addAction("Quit")
         quit_action.triggered.connect(self.shutdown)
+        return menu
 
-        tray.setContextMenu(menu)
+    def _setup_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(build_app_icon(), self)
+        tray.setToolTip("Starlo")
+        tray.setContextMenu(self._build_tray_menu())
         tray.activated.connect(self._on_tray_activated)
         tray.show()
         self._tray = tray
         self._sync_tray_label()
 
     def _on_tray_overlay_triggered(self) -> None:
-        running = self._overlay is not None and self._overlay.isVisible()
+        running = any(ov.isVisible() for ov in self._iter_overlays())
         if running:
             self.stop_overlay()
-        elif self._creds.is_complete:
+        elif self._creds.is_complete or self._effective_playback_source() == "smtc":
             self.launch_overlay(self._creds, self._settings)
         else:
             self.show_launcher()
@@ -179,22 +213,98 @@ class AppController(QObject):
             next_id = option_ids[0]
         self._on_quick_animation_selected(next_id)
 
+    def _iter_overlays(self) -> List[ConstellationOverlay]:
+        if self._overlays:
+            return self._overlays
+        return [self._overlay] if self._overlay is not None else []
+
+    def _resolve_overlay_screen_indices(self, target_idx: int) -> List[int]:
+        count = max(1, len(QApplication.screens()))
+        if target_idx == -1:
+            return list(range(count))
+        return [max(0, min(count - 1, int(target_idx)))]
+
+    def _hud_screen_index(self) -> int:
+        return 0 if self._settings.target_screen_index == -1 else max(0, self._settings.target_screen_index)
+
+    def _sync_overlay_instances(
+        self, settings: AppearanceSettings, show_overlays: bool
+    ) -> None:
+        targets = self._resolve_overlay_screen_indices(settings.target_screen_index)
+        previous_len = len(self._overlays)
+        while len(self._overlays) < len(targets):
+            ov = ConstellationOverlay(settings)
+            ov.set_idle_fade(self._idle_fade)
+            if self._lines:
+                ov.set_lines(self._lines)
+            if self._album_art is not None:
+                ov.set_album_art(self._album_art)
+            self._overlays.append(ov)
+        while len(self._overlays) > len(targets):
+            extra = self._overlays.pop()
+            extra.hide()
+            extra.close()
+
+        self._overlay = self._overlays[0] if self._overlays else None
+        for idx, screen_idx in enumerate(targets):
+            ov = self._overlays[idx]
+            ov.set_appearance(settings)
+            ov.set_target_screen(screen_idx)
+            if idx >= previous_len and self._playback_state is not None:
+                ov.set_track_info(
+                    self._playback_state.track_name,
+                    self._playback_state.artist_name,
+                    self._is_synced,
+                    self._is_instrumental,
+                )
+                cur_ms = (
+                    int(round(self._smooth_progress_ms))
+                    if self._smooth_progress_ms is not None
+                    else SpotifyClient.estimated_progress_ms(self._playback_state)
+                )
+                ov.set_playback_meta(
+                    self._playback_state.duration_ms,
+                    self._playback_state.is_playing,
+                    cur_ms,
+                )
+            if show_overlays and not ov.isVisible():
+                ov.show()
+
     def _on_screens_changed(self, _screen=None) -> None:
         self._launcher.refresh_screens()
-        if self._overlay is not None:
-            self._overlay.set_target_screen(self._settings.target_screen_index)
+        hud_screen = self._hud_screen_index()
+        if self._overlays:
+            was_visible = any(ov.isVisible() for ov in self._overlays)
+            self._sync_overlay_instances(self._settings, show_overlays=was_visible)
+            self._sync_overlay_album_palette()
         if self._control_pill is not None:
-            self._control_pill.set_target_screen(self._settings.target_screen_index)
+            self._control_pill.set_target_screen(hud_screen)
         if self._playback_center is not None:
-            self._playback_center.set_target_screen(self._settings.target_screen_index)
+            self._playback_center.set_target_screen(hud_screen)
         self._sync_overlay_dock_clearance()
 
     def _sync_tray_label(self) -> None:
+        running = any(ov.isVisible() for ov in self._iter_overlays())
         if hasattr(self, "_tray_overlay_action"):
-            running = self._overlay is not None and self._overlay.isVisible()
             self._tray_overlay_action.setText(
                 "Stop Overlay" if running else "Launch Overlay"
             )
+        has_track = self._playback_state is not None
+        is_playing = bool(self._playback_state and self._playback_state.is_playing)
+        if hasattr(self, "_tray_play_pause_action"):
+            self._tray_play_pause_action.setEnabled(has_track)
+            self._tray_play_pause_action.setText(
+                "Pause Playback" if is_playing else ("Resume Playback" if has_track else "Play / Pause")
+            )
+        if hasattr(self, "_tray_prev_action"):
+            self._tray_prev_action.setEnabled(has_track)
+        if hasattr(self, "_tray_next_action"):
+            self._tray_next_action.setEnabled(has_track)
+        if hasattr(self, "_tray_lyrics_action"):
+            self._tray_lyrics_action.setChecked(self._settings.show_lyrics)
+        if hasattr(self, "_tray_style_actions"):
+            for aid, act in self._tray_style_actions.items():
+                act.setChecked(aid == self._settings.animation_id)
 
     def _on_tray_activated(self, reason) -> None:
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
@@ -253,14 +363,17 @@ class AppController(QObject):
         self._sync_overlay_dock_clearance()
 
     def _sync_overlay_album_palette(self) -> None:
-        if self._overlay is None:
+        overlays = self._iter_overlays()
+        if not overlays:
             return
         if self._settings.album_sync_colors and self._album_art is not None:
             if self._cached_album_palette is None:
                 self._cached_album_palette = extract_album_palette(self._album_art)
-            self._overlay.set_album_palette(self._cached_album_palette)
+            for ov in overlays:
+                ov.set_album_palette(self._cached_album_palette)
         else:
-            self._overlay.set_album_palette(None)
+            for ov in overlays:
+                ov.set_album_palette(None)
         self._sync_controller_themes()
 
     def _on_save_custom_preset(self, preset: CustomThemePreset) -> None:
@@ -322,24 +435,30 @@ class AppController(QObject):
         self._settings = settings
         self._store.save_settings(settings)
         self._last_render_key = None
-        if self._overlay is not None:
+        hud_screen = self._hud_screen_index()
+        if self._overlays:
+            was_visible = any(ov.isVisible() for ov in self._overlays)
+            self._sync_overlay_instances(settings, show_overlays=was_visible)
+            self._sync_overlay_album_palette()
+        elif self._overlay is not None:
             self._overlay.set_appearance(settings)
-            self._overlay.set_target_screen(settings.target_screen_index)
+            self._overlay.set_target_screen(hud_screen)
             self._sync_overlay_album_palette()
         if self._control_pill is not None:
             self._control_pill.set_current_animation(settings.animation_id)
             self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
-            self._control_pill.set_target_screen(settings.target_screen_index)
+            self._control_pill.set_target_screen(hud_screen)
             if self._control_pill.isVisible():
                 self._control_pill.raise_()
         if self._playback_center is not None:
             self._playback_center.set_current_animation(settings.animation_id)
-            self._playback_center.set_target_screen(settings.target_screen_index)
+            self._playback_center.set_target_screen(hud_screen)
             self._playback_center.set_show_lyrics(settings.show_lyrics)
             self._sync_playback_center_visibility()
         self._sync_controller_themes()
         self._sync_keep_screen_awake()
         self._sync_audio_worker()
+        self._sync_tray_label()
         if (
             self._poll_worker is not None
             and self._effective_playback_source() != prev_source
@@ -363,36 +482,33 @@ class AppController(QObject):
 
         self._launcher.hide()
 
-        if self._overlay is None:
-            self._overlay = ConstellationOverlay(settings)
-        else:
-            self._overlay.set_appearance(settings)
-        self._overlay.set_target_screen(settings.target_screen_index)
-        self._overlay.set_idle_fade(1.0)
-        if self._lines:
-            self._overlay.set_lines(self._lines)
-        if self._album_art is not None:
-            self._overlay.set_album_art(self._album_art)
-        if self._playback_state is not None:
-            self._overlay.set_track_info(
-                self._playback_state.track_name,
-                self._playback_state.artist_name,
-                self._is_synced,
-                self._is_instrumental,
-            )
-            cur_ms = (
-                int(round(self._smooth_progress_ms))
-                if self._smooth_progress_ms is not None
-                else SpotifyClient.estimated_progress_ms(self._playback_state)
-            )
-            self._overlay.set_playback_meta(
-                self._playback_state.duration_ms,
-                self._playback_state.is_playing,
-                cur_ms,
-            )
+        self._sync_overlay_instances(settings, show_overlays=True)
+        for ov in self._iter_overlays():
+            ov.set_idle_fade(1.0)
+            if self._lines:
+                ov.set_lines(self._lines)
+            if self._album_art is not None:
+                ov.set_album_art(self._album_art)
+            if self._playback_state is not None:
+                ov.set_track_info(
+                    self._playback_state.track_name,
+                    self._playback_state.artist_name,
+                    self._is_synced,
+                    self._is_instrumental,
+                )
+                cur_ms = (
+                    int(round(self._smooth_progress_ms))
+                    if self._smooth_progress_ms is not None
+                    else SpotifyClient.estimated_progress_ms(self._playback_state)
+                )
+                ov.set_playback_meta(
+                    self._playback_state.duration_ms,
+                    self._playback_state.is_playing,
+                    cur_ms,
+                )
         self._sync_overlay_album_palette()
-        self._overlay.show()
 
+        hud_screen = self._hud_screen_index()
         if self._control_pill is None:
             self._control_pill = OverlayControlPill(
                 on_exit=self.shutdown,
@@ -405,7 +521,7 @@ class AppController(QObject):
         else:
             self._control_pill.set_current_animation(settings.animation_id)
             self._control_pill.set_current_beat_visualizer(settings.beat_visualizer_mode)
-        self._control_pill.set_target_screen(settings.target_screen_index)
+        self._control_pill.set_target_screen(hud_screen)
         self._control_pill.show()
         self._control_pill.raise_()
 
@@ -420,7 +536,7 @@ class AppController(QObject):
                 show_lyrics=settings.show_lyrics,
             )
         self._playback_center.set_current_animation(settings.animation_id)
-        self._playback_center.set_target_screen(settings.target_screen_index)
+        self._playback_center.set_target_screen(hud_screen)
         self._playback_center.set_show_lyrics(settings.show_lyrics)
         self._playback_center.set_playback_info(
             self._playback_state.track_name if self._playback_state is not None else None,
@@ -468,8 +584,8 @@ class AppController(QObject):
             self._control_pill.hide()
         if self._playback_center is not None:
             self._playback_center.hide()
-        if self._overlay is not None:
-            self._overlay.hide()
+        for ov in self._iter_overlays():
+            ov.hide()
         self._sync_keep_screen_awake()
         self._launcher.set_overlay_running(False)
         self._sync_tray_label()
@@ -549,8 +665,8 @@ class AppController(QObject):
     def _stop_audio_worker(self) -> None:
         self._audio_beat_active = False
         self._audio_render_dirty = False
-        if self._overlay is not None:
-            self._overlay.set_audio_levels(0.0, 0.0, (), False)
+        for ov in self._iter_overlays():
+            ov.set_audio_levels(0.0, 0.0, (), False)
         worker = self._audio_worker
         if worker is not None:
             self._audio_worker = None
@@ -570,8 +686,9 @@ class AppController(QObject):
 
     def _on_audio_active_changed(self, active: bool) -> None:
         self._audio_beat_active = bool(active)
-        if not active and self._overlay is not None:
-            self._overlay.set_audio_levels(0.0, 0.0, (), False)
+        if not active:
+            for ov in self._iter_overlays():
+                ov.set_audio_levels(0.0, 0.0, (), False)
 
     def _on_audio_levels_updated(
         self,
@@ -581,33 +698,38 @@ class AppController(QObject):
         beat_pulse: float,
         bands: object,
     ) -> None:
-        if self._overlay is None or not self._settings.audio_reactive_beat:
+        overlays = self._iter_overlays()
+        if not overlays or not self._settings.audio_reactive_beat:
             return
         band_tuple = tuple(bands) if isinstance(bands, (list, tuple)) else ()
-        self._overlay.set_audio_levels(bass, beat_pulse, band_tuple, self._audio_beat_active)
+        for ov in overlays:
+            ov.set_audio_levels(bass, beat_pulse, band_tuple, self._audio_beat_active)
         if self._audio_beat_active:
             self._audio_render_dirty = True
 
     def _sync_overlay_dock_clearance(self) -> None:
-        if self._overlay is None:
+        overlays = self._iter_overlays()
+        if not overlays:
             return
-        if self._playback_center is not None and not self._playback_center.isHidden():
-            clearance = max(
-                0,
-                self._overlay.geometry().bottom()
-                - self._playback_center.geometry().top()
-                + 16,
-            )
-            self._overlay.set_bottom_dock_clearance(clearance)
-        else:
-            self._overlay.set_bottom_dock_clearance(0)
+        hud_target = self._hud_screen_index()
+        show_dock = self._playback_center is not None and not self._playback_center.isHidden()
+        for ov in overlays:
+            if show_dock and self._playback_center is not None and ov._target_screen_index == hud_target:
+                clearance = max(
+                    0,
+                    ov.geometry().bottom()
+                    - self._playback_center.geometry().top()
+                    + 16,
+                )
+                ov.set_bottom_dock_clearance(clearance)
+            else:
+                ov.set_bottom_dock_clearance(0)
 
     def _sync_playback_center_visibility(self) -> None:
         if self._playback_center is None:
             return
         should_show = (
-            self._overlay is not None
-            and self._overlay.isVisible()
+            any(ov.isVisible() for ov in self._iter_overlays())
             and self._settings.animation_id != "constellation"
         )
         if should_show:
@@ -639,15 +761,16 @@ class AppController(QObject):
             self._smooth_progress_ms = None
             self._last_tick_mono = None
             self._idle_fade = 1.0
-            if self._overlay is not None:
-                self._overlay.set_idle_fade(1.0)
-                self._overlay.set_playback_meta(0, False, 0)
-                self._overlay.set_state(None, 0)
+            for ov in self._iter_overlays():
+                ov.set_idle_fade(1.0)
+                ov.set_playback_meta(0, False, 0)
+                ov.set_state(None, 0)
             if self._playback_center is not None:
                 self._playback_center.set_playback_progress(0, 0, False)
                 self._playback_center.set_volume_state(None, False, "")
             self._sync_overlay_dock_clearance()
             self._sync_keep_screen_awake()
+            self._sync_tray_label()
             self._launcher.set_playback_progress(0, 0, False, show_controls=False)
             return
 
@@ -655,8 +778,8 @@ class AppController(QObject):
             self._paused_since = None
             if self._idle_fade != 1.0:
                 self._idle_fade = 1.0
-                if self._overlay is not None:
-                    self._overlay.set_idle_fade(1.0)
+                for ov in self._iter_overlays():
+                    ov.set_idle_fade(1.0)
         elif self._paused_since is None:
             self._paused_since = time.monotonic()
 
@@ -670,8 +793,8 @@ class AppController(QObject):
             self._launcher.set_now_playing_track(
                 state.track_name, state.artist_name, self._album_art
             )
-            if self._overlay is not None:
-                self._overlay.set_track_info(
+            for ov in self._iter_overlays():
+                ov.set_track_info(
                     state.track_name, state.artist_name, True, False
                 )
         else:
@@ -688,8 +811,8 @@ class AppController(QObject):
                     self._smooth_progress_ms += drift * 0.55
 
         cur_ms = max(0, int(round(self._smooth_progress_ms or 0.0)))
-        if self._overlay is not None:
-            self._overlay.set_playback_meta(state.duration_ms, state.is_playing, cur_ms)
+        for ov in self._iter_overlays():
+            ov.set_playback_meta(state.duration_ms, state.is_playing, cur_ms)
         if self._playback_center is not None:
             prev_h = self._playback_center.height()
             self._playback_center.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
@@ -701,12 +824,12 @@ class AppController(QObject):
             if self._playback_center.height() != prev_h:
                 self._sync_overlay_dock_clearance()
         self._sync_keep_screen_awake()
+        self._sync_tray_label()
         self._launcher.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
 
     def _sync_keep_screen_awake(self) -> None:
         should_keep = bool(
-            self._overlay is not None
-            and self._overlay.isVisible()
+            any(ov.isVisible() for ov in self._iter_overlays())
             and self._settings.keep_screen_awake
             and self._playback_state is not None
             and self._playback_state.is_playing
@@ -764,10 +887,13 @@ class AppController(QObject):
         self._smooth_progress_ms = float(target_ms)
         self._last_tick_mono = now
         self._last_render_key = None
-        if self._overlay is not None:
+        overlays = self._iter_overlays()
+        if overlays:
             lyric_ms = max(0, target_ms + self._settings.lyric_offset_ms)
-            self._overlay.set_playback_meta(state.duration_ms, state.is_playing, target_ms)
-            self._overlay.set_state(current_line(self._lines, lyric_ms), lyric_ms)
+            line = current_line(self._lines, lyric_ms)
+            for ov in overlays:
+                ov.set_playback_meta(state.duration_ms, state.is_playing, target_ms)
+                ov.set_state(line, lyric_ms)
         if self._playback_center is not None:
             self._playback_center.set_playback_progress(target_ms, state.duration_ms, state.is_playing)
         self._launcher.set_playback_progress(target_ms, state.duration_ms, state.is_playing)
@@ -849,8 +975,8 @@ class AppController(QObject):
                 self._smooth_progress_ms = float(cur_ms)
                 self._last_tick_mono = now
                 self._last_render_key = None
-                if self._overlay is not None:
-                    self._overlay.set_playback_meta(state.duration_ms, state.is_playing, cur_ms)
+                for ov in self._iter_overlays():
+                    ov.set_playback_meta(state.duration_ms, state.is_playing, cur_ms)
                 if self._playback_center is not None:
                     self._playback_center.set_playback_info(
                         state.track_name, state.artist_name, state.is_playing
@@ -858,6 +984,7 @@ class AppController(QObject):
                     self._playback_center.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
                 self._sync_overlay_dock_clearance()
                 self._sync_keep_screen_awake()
+                self._sync_tray_label()
                 self._launcher.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
             QTimer.singleShot(260, self._request_immediate_poll)
 
@@ -871,21 +998,22 @@ class AppController(QObject):
     def _on_lyrics_updated(self, _track_id: str, lines: List[Line]) -> None:
         self._lines = lines
         self._last_render_key = None
-        if self._overlay is not None:
-            self._overlay.set_lines(lines)
+        for ov in self._iter_overlays():
+            ov.set_lines(lines)
 
     def _on_lyrics_meta_updated(
         self, _track_id: str, is_synced: bool, is_instrumental: bool
     ) -> None:
         self._is_synced = is_synced
         self._is_instrumental = is_instrumental
-        if self._overlay is not None and self._playback_state is not None:
-            self._overlay.set_track_info(
-                self._playback_state.track_name,
-                self._playback_state.artist_name,
-                is_synced,
-                is_instrumental,
-            )
+        if self._playback_state is not None:
+            for ov in self._iter_overlays():
+                ov.set_track_info(
+                    self._playback_state.track_name,
+                    self._playback_state.artist_name,
+                    is_synced,
+                    is_instrumental,
+                )
 
     def _on_album_art_updated(self, _track_id: str, image: Optional[QImage]) -> None:
         self._album_art = image
@@ -896,8 +1024,10 @@ class AppController(QObject):
                 self._playback_state.artist_name,
                 image,
             )
-        if self._overlay is not None:
-            self._overlay.set_album_art(image)
+        overlays = self._iter_overlays()
+        if overlays:
+            for ov in overlays:
+                ov.set_album_art(image)
             self._sync_overlay_album_palette()
         if self._playback_center is not None:
             self._playback_center.set_album_art(image)
@@ -917,13 +1047,15 @@ class AppController(QObject):
 
     def _tick(self) -> None:
         state = self._playback_state
-        if state is None or self._overlay is None:
+        overlays = self._iter_overlays()
+        if state is None or not overlays:
             return
 
         target_fade = self._compute_pause_fade(state.is_playing)
         if abs(target_fade - self._idle_fade) > 1e-4:
             self._idle_fade = target_fade
-            self._overlay.set_idle_fade(target_fade)
+            for ov in overlays:
+                ov.set_idle_fade(target_fade)
 
         now = time.monotonic()
         if self._smooth_progress_ms is None or not state.is_playing:
@@ -947,8 +1079,9 @@ class AppController(QObject):
             return
         self._audio_render_dirty = False
         self._last_render_key = render_key
-        self._overlay.set_playback_meta(state.duration_ms, state.is_playing, raw_progress_ms)
-        self._overlay.set_state(line, progress_ms)
+        for ov in overlays:
+            ov.set_playback_meta(state.duration_ms, state.is_playing, raw_progress_ms)
+            ov.set_state(line, progress_ms)
         if self._playback_center is not None and self._playback_center.isVisible():
             self._playback_center.set_playback_progress(
                 raw_progress_ms, state.duration_ms, state.is_playing
@@ -970,8 +1103,10 @@ class AppController(QObject):
             self._control_pill.close()
         if self._playback_center is not None:
             self._playback_center.close()
-        if self._overlay is not None:
-            self._overlay.close()
+        for ov in self._iter_overlays():
+            ov.close()
+        self._overlays.clear()
+        self._overlay = None
         if self._tray is not None:
             self._tray.hide()
         self._launcher.close()

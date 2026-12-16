@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from constellation import __version__
 from constellation.config.models import (
     DEFAULT_REDIRECT_URI,
     AppearanceSettings,
@@ -41,6 +42,7 @@ from constellation.config.models import (
 )
 from constellation.services.smtc_service import is_smtc_supported
 from constellation.services.spotify_service import ConnectionVerifyWorker, SpotifyClient
+from constellation.services.update_service import UpdateCheckWorker
 from constellation.ui.progress_bar import AnimatedProgressBar, MediaIconButton
 from constellation.ui.styles import get_launcher_stylesheet
 from constellation.ui.themes import (
@@ -177,6 +179,8 @@ class LauncherWindow(QWidget):
         self._cache_path = cache_path
         self._drag_offset: Optional[QPoint] = None
         self._verify_worker: Optional[ConnectionVerifyWorker] = None
+        self._update_worker: Optional[UpdateCheckWorker] = None
+        self._available_release_url: str = ""
         self._pending_verify_creds: Optional[SpotifyCredentials] = None
         self._launch_after_verify = False
         self._overlay_running = False
@@ -995,6 +999,21 @@ class LauncherWindow(QWidget):
         self.keep_awake_check.toggled.connect(self._on_customization_modified)
         sys_grid.addWidget(self.keep_awake_check, 1, 0, 1, 4)
 
+        update_row = QHBoxLayout()
+        update_row.setSpacing(10)
+        self.version_label = QLabel(f"Starlo v{__version__}")
+        self.version_label.setObjectName("CardSubtitle")
+        self.check_updates_btn = QPushButton("Check for Updates...")
+        self.check_updates_btn.setObjectName("LinkButton")
+        self.check_updates_btn.setAccessibleName("Check for Starlo updates")
+        self.check_updates_btn.setToolTip("Check GitHub Releases for a newer Starlo version")
+        self.check_updates_btn.setCursor(Qt.PointingHandCursor)
+        self.check_updates_btn.clicked.connect(self._on_check_updates_clicked)
+        update_row.addWidget(self.version_label)
+        update_row.addStretch(1)
+        update_row.addWidget(self.check_updates_btn)
+        sys_grid.addLayout(update_row, 2, 0, 1, 4)
+
         sys_layout.addLayout(sys_grid)
         layout.addWidget(sys_card)
 
@@ -1086,6 +1105,8 @@ class LauncherWindow(QWidget):
         if not screens:
             self.display_combo.addItem("Display 1 (Primary)", 0)
         else:
+            if len(screens) > 1:
+                self.display_combo.addItem(f"All Displays ({len(screens)})", -1)
             for idx, screen in enumerate(screens):
                 geo = screen.geometry()
                 suffix = " · Primary" if screen == primary else ""
@@ -1627,14 +1648,48 @@ class LauncherWindow(QWidget):
             self._set_status_pill("Connection Issue", connected=False, tone="error")
             self._show_feedback(message, tone="error")
 
+    def _on_check_updates_clicked(self) -> None:
+        if self._available_release_url:
+            QDesktopServices.openUrl(QUrl(self._available_release_url))
+            return
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        self.check_updates_btn.setEnabled(False)
+        self.check_updates_btn.setText("Checking...")
+        worker = UpdateCheckWorker(__version__, parent=self)
+        worker.check_finished.connect(self._on_update_check_done)
+        worker.finished.connect(self._on_update_thread_finished)
+        worker.finished.connect(worker.deleteLater)
+        self._update_worker = worker
+        worker.start()
+
+    def _on_update_check_done(
+        self, has_update: bool, latest_tag: str, release_url: str, message: str
+    ) -> None:
+        self.check_updates_btn.setEnabled(True)
+        if has_update and release_url:
+            self._available_release_url = release_url
+            self.check_updates_btn.setText(f"Download {latest_tag} →")
+            self._show_feedback(message, tone="info")
+        else:
+            self.check_updates_btn.setText("Check for Updates...")
+            self._show_feedback(
+                message,
+                tone="success" if "up to date" in message.lower() else "info",
+            )
+
+    def _on_update_thread_finished(self) -> None:
+        self._update_worker = None
+
     def shutdown_workers(self) -> None:
-        worker = self._verify_worker
-        if worker is not None and worker.isRunning():
-            worker.quit()
-            if not worker.wait(1500):
-                worker.terminate()
-                worker.wait(500)
-            self._verify_worker = None
+        for attr in ("_verify_worker", "_update_worker"):
+            worker = getattr(self, attr, None)
+            if worker is not None and worker.isRunning():
+                worker.quit()
+                if not worker.wait(1500):
+                    worker.terminate()
+                    worker.wait(500)
+                setattr(self, attr, None)
 
     def _on_close_dot_clicked(self) -> None:
         if self._overlay_running:

@@ -165,7 +165,7 @@ class AppearanceSettings:
     glow_intensity: int = 85            # 20..100
     background_opacity: int = 94        # 35..100
     font_scale: str = "standard"        # "compact" | "standard" | "large"
-    target_screen_index: int = 0        # 0..15
+    target_screen_index: int = 0        # -1 (All Displays) | 0..15
     album_sync_colors: bool = False
     auto_fade_paused_sec: int = 30      # 0 (off) | 15 | 30 | 60 (clamped 0..120)
     lyric_offset_ms: int = 0            # -2000..+2000
@@ -206,7 +206,7 @@ class AppearanceSettings:
             glow_intensity=_clamped_int(data.get("glow_intensity"), 20, 100, defaults.glow_intensity),
             background_opacity=_clamped_int(data.get("background_opacity"), 35, 100, defaults.background_opacity),
             font_scale=_valid_choice(data.get("font_scale"), VALID_FONT_SCALES, defaults.font_scale),
-            target_screen_index=_clamped_int(data.get("target_screen_index"), 0, 15, defaults.target_screen_index),
+            target_screen_index=_clamped_int(data.get("target_screen_index"), -1, 15, defaults.target_screen_index),
             album_sync_colors=bool(data.get("album_sync_colors", defaults.album_sync_colors)),
             auto_fade_paused_sec=_clamped_int(
                 data.get("auto_fade_paused_sec"), 0, 120, defaults.auto_fade_paused_sec
