@@ -157,6 +157,16 @@ AUTO_FADE_OPTIONS: Tuple[Tuple[int, str], ...] = (
     (60, "After 60s"),
 )
 
+BORDER_GRADIENT_MODES: Tuple[Tuple[str, str], ...] = (
+    ("dual", "Dual Hue"),
+    ("single", "Single Hue"),
+)
+
+LAUNCHER_THEMES: Tuple[Tuple[str, str], ...] = (
+    ("dark", "Dark"),
+    ("light", "Light"),
+)
+
 
 def _linearize_channel(channel_8bit: int) -> float:
     c = channel_8bit / 255.0
@@ -185,6 +195,21 @@ def contrast_text_hex(bg_hex: str) -> str:
 def contrast_text_color(bg_color: QColor) -> QColor:
     """Return high-contrast QColor (#0b0e17 or #f6f8ff) for text on `bg_color`."""
     return QColor(contrast_text_hex(bg_color.name()))
+
+
+def scale_hex_brightness(hex_color: str, brightness_pct: int) -> QColor:
+    """Return `hex_color` scaled in HSL lightness/RGB value by `brightness_pct` (30..100)."""
+    color = QColor(hex_color)
+    if not color.isValid():
+        color = QColor("#208aff")
+    factor = max(0.30, min(1.0, int(brightness_pct) / 100.0))
+    if factor >= 0.999:
+        return color
+    return QColor(
+        max(0, min(255, round(color.red() * factor))),
+        max(0, min(255, round(color.green() * factor))),
+        max(0, min(255, round(color.blue() * factor))),
+    )
 
 
 def sparkle_star_path(center: QPointF, outer_r: float, pinch: float = 0.08) -> QPainterPath:

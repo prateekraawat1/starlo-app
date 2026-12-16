@@ -34,12 +34,23 @@ from constellation.ui.themes import (
     contrast_text_hex,
     draw_lyric_glyph,
     paint_app_badge,
+    scale_hex_brightness,
     sparkle_star_path,
 )
 
 
 class GlassShell(QWidget):
     """Translucent rounded macOS-style material surface with ambient top sheen."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._theme_mode = "dark"
+
+    def set_theme_mode(self, mode: str) -> None:
+        normalized = "light" if mode == "light" else "dark"
+        if self._theme_mode != normalized:
+            self._theme_mode = normalized
+            self.update()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -48,6 +59,27 @@ class GlassShell(QWidget):
         rect = self.rect().adjusted(1, 1, -1, -1)
         path = QPainterPath()
         path.addRoundedRect(rect, 22.0, 22.0)
+
+        if self._theme_mode == "light":
+            base = QLinearGradient(0, 0, 0, self.height())
+            base.setColorAt(0.0, QColor(248, 250, 255, 246))
+            base.setColorAt(1.0, QColor(232, 238, 250, 249))
+            painter.fillPath(path, base)
+
+            top_glow = QRadialGradient(QPointF(self.width() * 0.5, -28.0), self.width() * 0.72)
+            top_glow.setColorAt(0.0, QColor(64, 134, 255, 42))
+            top_glow.setColorAt(0.55, QColor(92, 152, 255, 16))
+            top_glow.setColorAt(1.0, QColor(232, 238, 250, 0))
+            painter.fillPath(path, top_glow)
+
+            border_grad = QLinearGradient(0, 0, 0, self.height())
+            border_grad.setColorAt(0.0, QColor(255, 255, 255, 210))
+            border_grad.setColorAt(0.4, QColor(32, 56, 110, 38))
+            border_grad.setColorAt(1.0, QColor(32, 56, 110, 28))
+            painter.setPen(QPen(border_grad, 1.0))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(path)
+            return
 
         base = QLinearGradient(0, 0, 0, self.height())
         base.setColorAt(0.0, QColor(24, 27, 40, 246))
@@ -145,9 +177,10 @@ class ColorSwatchButton(QPushButton):
         super().__init__(parent)
         self._hex = hex_color
         self._title = title
+        self._brightness = 100
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedHeight(32)
-        self.setMinimumWidth(98)
+        self.setMinimumWidth(78)
         self._sync_style()
         self.clicked.connect(self._open_picker)
 
@@ -158,18 +191,24 @@ class ColorSwatchButton(QPushButton):
         self._hex = hex_color
         self._sync_style()
 
+    def set_brightness(self, brightness_pct: int) -> None:
+        self._brightness = max(30, min(100, int(brightness_pct)))
+        self._sync_style()
+
     def _sync_style(self) -> None:
-        text_color = contrast_text_hex(self._hex)
+        display_hex = scale_hex_brightness(self._hex, self._brightness).name()
+        text_color = contrast_text_hex(display_hex)
         upper_hex = self._hex.upper()
         self.setText(upper_hex)
         self.setAccessibleName(f"{self._title}: {upper_hex}")
-        self.setToolTip(f"Choose {self._title} color ({upper_hex})")
+        self.setToolTip(f"Choose {self._title} color ({upper_hex} · {self._brightness}% brightness)")
         self.setStyleSheet(
-            f"QPushButton {{ background: {self._hex}; color: {text_color}; "
-            f"border: 1px solid rgba(255, 255, 255, 95); border-radius: 9px; "
+            f"QPushButton {{ background: {display_hex}; color: {text_color}; "
+            f"border: 1px solid rgba(255, 255, 255, 95); border-radius: 12px; "
             f'font: 600 11px "Segoe UI Variable", "Segoe UI"; padding: 4px 10px; }}'
             f"QPushButton:hover {{ border: 1.5px solid #ffffff; }}"
             f"QPushButton:focus {{ border: 2px solid #74aeff; }}"
+            f"QPushButton:disabled {{ opacity: 0.45; }}"
         )
 
     def _open_picker(self) -> None:
@@ -242,17 +281,29 @@ class MiniPreviewWidget(QWidget):
         else:
             painter.fillRect(self.rect(), QColor(4, 7, 15, bg_alpha))
 
-        c_primary = QColor(self._settings.border_primary_hex)
-        c_secondary = QColor(self._settings.border_secondary_hex)
+        c_primary = scale_hex_brightness(
+            self._settings.border_primary_hex, self._settings.border_primary_brightness
+        )
+        c_secondary = (
+            QColor(c_primary).darker(115)
+            if self._settings.border_gradient_mode == "single"
+            else scale_hex_brightness(
+                self._settings.border_secondary_hex, self._settings.border_secondary_brightness
+            )
+        )
         c_star = QColor(self._settings.star_color_hex)
         c_line = QColor(self._settings.line_color_hex)
 
         t_sec = self._phase_ms / 1000.0
         glow_scale = self._settings.glow_intensity / 100.0
+        thickness_norm = max(0.20, min(1.0, self._settings.border_thickness / 100.0))
+        reach_scale = 0.78 + 0.44 * thickness_norm
+        rim_stroke = 2.0 * (0.55 + 0.90 * thickness_norm)
 
         if self._settings.animation_id == "album_kinetic":
             art_grad = QRadialGradient(QPointF(w * 0.35, h * 0.42), max(w, h) * 0.65)
-            art_grad.setColorAt(0.0, QColor(c_primary.red(), c_primary.green(), c_primary.blue(), int(120 * bg_alpha / 255)))
+            art_alpha = int((160 if not self._settings.show_lyrics else 120) * bg_alpha / 255)
+            art_grad.setColorAt(0.0, QColor(c_primary.red(), c_primary.green(), c_primary.blue(), art_alpha))
             art_grad.setColorAt(0.55, QColor(c_secondary.red(), c_secondary.green(), c_secondary.blue(), int(75 * bg_alpha / 255)))
             art_grad.setColorAt(1.0, QColor(10, 11, 18, bg_alpha))
             painter.fillRect(self.rect(), art_grad)
@@ -266,7 +317,7 @@ class MiniPreviewWidget(QWidget):
                 ang = t_sec * speed + offset
                 px = w * 0.5 + math.cos(ang) * (w * 0.48)
                 py = h * 0.5 + math.sin(ang) * (h * 0.48)
-                grad = QRadialGradient(QPointF(px, py), max(w, h) * 0.42)
+                grad = QRadialGradient(QPointF(px, py), max(w, h) * 0.42 * reach_scale)
                 g_col = QColor(col)
                 g_col.setAlpha(int(175 * glow_scale))
                 grad.setColorAt(0.0, g_col)
@@ -289,11 +340,22 @@ class MiniPreviewWidget(QWidget):
             rim.setColorAt(0.28, r2)
             rim.setColorAt(0.65, r0)
             rim.setColorAt(1.0, r1)
-            painter.setPen(QPen(QBrush(rim), 2.0))
+            painter.setPen(QPen(QBrush(rim), rim_stroke))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(QRectF(1.5, 1.5, w - 3, h - 3), 13.5, 13.5)
 
         self._beat_visualizer.draw(painter, w, h, None, self._phase_ms + 1200, self._settings)
+
+        if not self._settings.show_lyrics:
+            if self._settings.show_progress_bar:
+                bar_rect = QRectF(18, h - 10, w - 36, 3.0)
+                paint_animated_progress_bar(
+                    painter, bar_rect, 0.48, c_primary, c_star, glow_scale, self._phase_ms, True
+                )
+            painter.setPen(QColor(225, 234, 255, 175))
+            painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+            painter.drawText(QRectF(0, 0, w, h - 10), Qt.AlignCenter, "Pure Beat Glow · Lyrics Hidden")
+            return
 
         font_scale = self._font_scale_factor()
 

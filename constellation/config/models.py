@@ -29,6 +29,8 @@ VALID_BEAT_VISUALIZER_MODES = frozenset({
 VALID_STARLIGHT_SPEEDS = frozenset({"relaxed", "balanced", "snappy"})
 VALID_FONT_SCALES = frozenset({"compact", "standard", "large"})
 VALID_AUTO_FADE_SECONDS = frozenset({0, 15, 30, 60})
+VALID_BORDER_GRADIENT_MODES = frozenset({"dual", "single"})
+VALID_LAUNCHER_THEMES = frozenset({"dark", "light"})
 
 
 def validate_redirect_uri(uri: str) -> tuple[bool, str]:
@@ -170,6 +172,11 @@ class AppearanceSettings:
     show_progress_bar: bool = True
     show_lyrics: bool = True
     keep_screen_awake: bool = False
+    border_thickness: int = 50             # 20..100
+    border_gradient_mode: str = "dual"     # "dual" | "single"
+    border_primary_brightness: int = 100   # 30..100
+    border_secondary_brightness: int = 100 # 30..100
+    launcher_theme: str = "dark"           # "dark" | "light"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -206,4 +213,29 @@ class AppearanceSettings:
             show_progress_bar=bool(data.get("show_progress_bar", defaults.show_progress_bar)),
             show_lyrics=bool(data.get("show_lyrics", defaults.show_lyrics)),
             keep_screen_awake=bool(data.get("keep_screen_awake", defaults.keep_screen_awake)),
+            border_thickness=_clamped_int(
+                data.get("border_thickness"), 20, 100, defaults.border_thickness
+            ),
+            border_gradient_mode=_valid_choice(
+                data.get("border_gradient_mode"),
+                VALID_BORDER_GRADIENT_MODES,
+                defaults.border_gradient_mode,
+            ),
+            border_primary_brightness=_clamped_int(
+                data.get("border_primary_brightness"),
+                30,
+                100,
+                defaults.border_primary_brightness,
+            ),
+            border_secondary_brightness=_clamped_int(
+                data.get("border_secondary_brightness"),
+                30,
+                100,
+                defaults.border_secondary_brightness,
+            ),
+            launcher_theme=_valid_choice(
+                data.get("launcher_theme"),
+                VALID_LAUNCHER_THEMES,
+                defaults.launcher_theme,
+            ),
         )

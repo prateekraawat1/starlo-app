@@ -380,3 +380,34 @@ class TestLauncherWindow:
         assert win.now_playing_progress.isHidden()
         assert win.play_pause_btn.isHidden()
         win.close()
+
+    def test_customize_rim_controls_and_light_theme_toggle(self, qapp, tmp_path: Path):
+        win = LauncherWindow(
+            SpotifyCredentials(),
+            AppearanceSettings(),
+            str(tmp_path / ".spotify_cache"),
+        )
+        emitted: list[AppearanceSettings] = []
+        win.settings_changed.connect(emitted.append)
+
+        assert win.theme_toggle_btn.text() == "Light"
+        win.theme_toggle_btn.click()
+        assert emitted[-1].launcher_theme == "light"
+        assert win.theme_toggle_btn.text() == "Dark"
+        assert win.shell._theme_mode == "light"
+
+        idx_single = win.border_gradient_combo.findData("single")
+        assert idx_single >= 0
+        win.border_gradient_combo.setCurrentIndex(idx_single)
+        assert emitted[-1].border_gradient_mode == "single"
+        assert not win.border_b_swatch.isEnabled()
+        assert not win.border_b_brightness_slider.isEnabled()
+
+        win.border_thickness_slider.setValue(82)
+        win.border_a_brightness_slider.setValue(64)
+        assert emitted[-1].border_thickness == 82
+        assert emitted[-1].border_primary_brightness == 64
+        assert win.border_thickness_val_lbl.text() == "82%"
+        assert win.border_a_brightness_lbl.text() == "64%"
+
+        win.close()

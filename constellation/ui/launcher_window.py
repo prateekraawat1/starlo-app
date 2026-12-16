@@ -41,12 +41,13 @@ from constellation.config.models import (
 )
 from constellation.services.spotify_service import ConnectionVerifyWorker, SpotifyClient
 from constellation.ui.progress_bar import AnimatedProgressBar, MediaIconButton
-from constellation.ui.styles import LAUNCHER_STYLESHEET
+from constellation.ui.styles import get_launcher_stylesheet
 from constellation.ui.themes import (
     ANIMATION_BY_ID,
     ANIMATION_OPTIONS,
     AUTO_FADE_OPTIONS,
     BEAT_VISUALIZER_MODES,
+    BORDER_GRADIENT_MODES,
     BORDER_MODES,
     FONT_SCALES,
     STARLIGHT_SPEEDS,
@@ -193,7 +194,7 @@ class LauncherWindow(QWidget):
         outer.setSizeConstraint(QLayout.SetFixedSize)
 
         self.shell = GlassShell()
-        self.shell.setFixedWidth(676)
+        self.shell.setFixedWidth(720)
         shadow = QGraphicsDropShadowEffect(self.shell)
         shadow.setBlurRadius(38)
         shadow.setOffset(0, 12)
@@ -202,7 +203,7 @@ class LauncherWindow(QWidget):
         outer.addWidget(self.shell)
 
         self._build_ui()
-        self.setStyleSheet(LAUNCHER_STYLESHEET)
+        self._apply_launcher_theme(initial_settings.launcher_theme)
         self._populate_credentials(initial_creds)
         self._populate_settings(initial_settings)
         self.adjustSize()
@@ -249,6 +250,14 @@ class LauncherWindow(QWidget):
         self.tabs.index_changed.connect(self._on_tab_changed)
         topbar.addWidget(self.tabs)
         topbar.addStretch()
+
+        self.theme_toggle_btn = QPushButton("Light")
+        self.theme_toggle_btn.setObjectName("ThemeToggleBtn")
+        self.theme_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.theme_toggle_btn.setAccessibleName("Switch launcher appearance")
+        self.theme_toggle_btn.setToolTip("Switch launcher between Dark and Light glass")
+        self.theme_toggle_btn.clicked.connect(self._on_toggle_launcher_theme)
+        topbar.addWidget(self.theme_toggle_btn)
 
         self.status_pill = QLabel("Setup Required")
         self.status_pill.setObjectName("StatusPill")
@@ -556,16 +565,110 @@ class LauncherWindow(QWidget):
         self.preview_widget = MiniPreviewWidget(self._settings)
         layout.addWidget(self.preview_widget)
 
-        preset_card = QFrame()
-        preset_card.setObjectName("MaterialCard")
-        preset_layout = QVBoxLayout(preset_card)
-        preset_layout.setContentsMargins(18, 13, 18, 13)
-        preset_layout.setSpacing(9)
+        # Card 1 — Shape the Light (Lumn-inspired ambient perimeter & beat motion)
+        shape_card = QFrame()
+        shape_card.setObjectName("MaterialCard")
+        shape_layout = QVBoxLayout(shape_card)
+        shape_layout.setContentsMargins(18, 13, 18, 13)
+        shape_layout.setSpacing(10)
+
+        shape_hdr = QVBoxLayout()
+        shape_hdr.setSpacing(2)
+        s_title = QLabel("Shape the Light")
+        s_title.setObjectName("CardTitle")
+        s_sub = QLabel("Tune Beat Glow sweep style, thickness, and beat motion reactivity")
+        s_sub.setObjectName("CardSubtitle")
+        s_sub.setWordWrap(True)
+        shape_hdr.addWidget(s_title)
+        shape_hdr.addWidget(s_sub)
+        shape_layout.addLayout(shape_hdr)
+
+        shape_grid = QGridLayout()
+        shape_grid.setHorizontalSpacing(10)
+        shape_grid.setVerticalSpacing(10)
+        shape_grid.setColumnStretch(1, 1)
+        shape_grid.setColumnStretch(3, 1)
+
+        self.border_mode_combo = self._make_combo(BORDER_MODES, "Border Hue Style", 96)
+        self.beat_vis_combo = self._make_combo(BEAT_VISUALIZER_MODES, "Beats Visualizer", 96)
+        self.beat_vis_combo.setToolTip(
+            "Add a beat-reactive equalizer or center pulse alongside Border Hue"
+        )
+        self.border_gradient_combo = self._make_combo(
+            BORDER_GRADIENT_MODES, "Border Hue Mode", 96
+        )
+        self.border_gradient_combo.setToolTip(
+            "Use Dual Hue for two-color ambient transitions or Single Hue for focused glow"
+        )
+        self.speed_combo = self._make_combo(STARLIGHT_SPEEDS, "Starlight Speed", 96)
+
+        for r, (l_txt, combo, r_txt, combo2) in enumerate((
+            ("Border Style", self.border_mode_combo, "Beats Visualizer", self.beat_vis_combo),
+            ("Hue Mode", self.border_gradient_combo, "Starlight Speed", self.speed_combo),
+        )):
+            lbl1 = QLabel(l_txt)
+            lbl1.setObjectName("FieldLabel")
+            lbl2 = QLabel(r_txt)
+            lbl2.setObjectName("FieldLabel")
+            shape_grid.addWidget(lbl1, r, 0)
+            shape_grid.addWidget(combo, r, 1)
+            shape_grid.addWidget(lbl2, r, 2)
+            shape_grid.addWidget(combo2, r, 3)
+
+        self.glow_slider = QSlider(Qt.Horizontal)
+        self.glow_slider.setObjectName("GlassSlider")
+        self.glow_slider.setAccessibleName("Glow Intensity")
+        self.glow_slider.setToolTip("Adjust Beat Glow border intensity (20% to 100%)")
+        self.glow_slider.setRange(20, 100)
+        self.glow_slider.valueChanged.connect(self._on_customization_modified)
+        self.glow_val_lbl = QLabel("85%")
+        self.glow_val_lbl.setObjectName("CardSubtitle")
+        self.glow_val_lbl.setMinimumWidth(36)
+        self.glow_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        self.border_thickness_slider = QSlider(Qt.Horizontal)
+        self.border_thickness_slider.setObjectName("GlassSlider")
+        self.border_thickness_slider.setAccessibleName("Rim Thickness")
+        self.border_thickness_slider.setToolTip(
+            "Adjust perimeter rim width and inner light spread (20% to 100%)"
+        )
+        self.border_thickness_slider.setRange(20, 100)
+        self.border_thickness_slider.valueChanged.connect(self._on_customization_modified)
+        self.border_thickness_val_lbl = QLabel("50%")
+        self.border_thickness_val_lbl.setObjectName("CardSubtitle")
+        self.border_thickness_val_lbl.setMinimumWidth(36)
+        self.border_thickness_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        g_lbl = QLabel("Glow Intensity")
+        g_lbl.setObjectName("FieldLabel")
+        shape_grid.addWidget(g_lbl, 2, 0)
+        glow_box = QHBoxLayout()
+        glow_box.addWidget(self.glow_slider, 1)
+        glow_box.addWidget(self.glow_val_lbl)
+        shape_grid.addLayout(glow_box, 2, 1)
+
+        t_lbl = QLabel("Rim Thickness")
+        t_lbl.setObjectName("FieldLabel")
+        shape_grid.addWidget(t_lbl, 2, 2)
+        thick_box = QHBoxLayout()
+        thick_box.addWidget(self.border_thickness_slider, 1)
+        thick_box.addWidget(self.border_thickness_val_lbl)
+        shape_grid.addLayout(thick_box, 2, 3)
+
+        shape_layout.addLayout(shape_grid)
+        layout.addWidget(shape_card)
+
+        # Card 2 — Pick the Colors (Album-sync-first, presets, custom hues & brightness)
+        color_card = QFrame()
+        color_card.setObjectName("MaterialCard")
+        color_layout = QVBoxLayout(color_card)
+        color_layout.setContentsMargins(18, 13, 18, 13)
+        color_layout.setSpacing(10)
 
         preset_hdr = QHBoxLayout()
-        p_title = QLabel("Theme Presets")
-        p_title.setObjectName("CardTitle")
-        preset_hdr.addWidget(p_title)
+        c_title = QLabel("Pick the Colors")
+        c_title.setObjectName("CardTitle")
+        preset_hdr.addWidget(c_title)
         preset_hdr.addStretch()
 
         reset_theme_btn = QPushButton("Reset Defaults")
@@ -573,7 +676,17 @@ class LauncherWindow(QWidget):
         reset_theme_btn.setCursor(Qt.PointingHandCursor)
         reset_theme_btn.clicked.connect(self._reset_appearance_defaults)
         preset_hdr.addWidget(reset_theme_btn)
-        preset_layout.addLayout(preset_hdr)
+        color_layout.addLayout(preset_hdr)
+
+        self.album_sync_check = QCheckBox("Match colors to album art (recommended)")
+        self.album_sync_check.setObjectName("GlassCheck")
+        self.album_sync_check.setAccessibleName("Match colors to album art")
+        self.album_sync_check.setToolTip(
+            "Automatically adapt overlay glow and lyric colors from album artwork"
+        )
+        self.album_sync_check.setCursor(Qt.PointingHandCursor)
+        self.album_sync_check.toggled.connect(self._on_customization_modified)
+        color_layout.addWidget(self.album_sync_check)
 
         self._preset_grid = QGridLayout()
         self._preset_grid.setHorizontalSpacing(8)
@@ -590,7 +703,7 @@ class LauncherWindow(QWidget):
             )
             self._preset_grid.addWidget(btn, idx // 3, idx % 3)
             self._preset_buttons[preset.id] = btn
-        preset_layout.addLayout(self._preset_grid)
+        color_layout.addLayout(self._preset_grid)
 
         custom_actions = QHBoxLayout()
         custom_actions.setSpacing(8)
@@ -629,16 +742,11 @@ class LauncherWindow(QWidget):
         custom_actions.addStretch(1)
         custom_actions.addWidget(self.import_presets_btn)
         custom_actions.addWidget(self.export_presets_btn)
-        preset_layout.addLayout(custom_actions)
+        color_layout.addLayout(custom_actions)
 
-        layout.addWidget(preset_card)
-
-        color_card = QFrame()
-        color_card.setObjectName("MaterialCard")
-        color_grid = QGridLayout(color_card)
-        color_grid.setContentsMargins(18, 13, 18, 13)
-        color_grid.setHorizontalSpacing(18)
-        color_grid.setVerticalSpacing(10)
+        color_grid = QGridLayout()
+        color_grid.setHorizontalSpacing(10)
+        color_grid.setVerticalSpacing(9)
         color_grid.setColumnStretch(1, 1)
         color_grid.setColumnStretch(3, 1)
 
@@ -650,75 +758,92 @@ class LauncherWindow(QWidget):
         for swatch in (self.border_a_swatch, self.border_b_swatch, self.star_swatch, self.line_swatch):
             swatch.color_changed.connect(lambda _hex: self._on_custom_color_picked())
 
-        color_specs = (
+        for label_text, widget, row, col in (
             ("Border Hue A", self.border_a_swatch, 0, 0),
             ("Border Hue B", self.border_b_swatch, 0, 2),
-            ("Star & Word Glow", self.star_swatch, 1, 0),
-            ("Constellation Lines", self.line_swatch, 1, 2),
-        )
-        for label_text, widget, row, col in color_specs:
+            ("Star & Word", self.star_swatch, 2, 0),
+            ("Star Lines", self.line_swatch, 2, 2),
+        ):
             lbl = QLabel(label_text)
             lbl.setObjectName("FieldLabel")
             color_grid.addWidget(lbl, row, col)
             color_grid.addWidget(widget, row, col + 1)
+
+        self.border_a_brightness_slider = QSlider(Qt.Horizontal)
+        self.border_a_brightness_slider.setObjectName("GlassSlider")
+        self.border_a_brightness_slider.setAccessibleName("Hue A Brightness")
+        self.border_a_brightness_slider.setToolTip("Adjust Border Hue A brightness (30% to 100%)")
+        self.border_a_brightness_slider.setRange(30, 100)
+        self.border_a_brightness_slider.valueChanged.connect(self._on_customization_modified)
+        self.border_a_brightness_lbl = QLabel("100%")
+        self.border_a_brightness_lbl.setObjectName("CardSubtitle")
+        self.border_a_brightness_lbl.setMinimumWidth(36)
+        self.border_a_brightness_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        self.border_b_brightness_slider = QSlider(Qt.Horizontal)
+        self.border_b_brightness_slider.setObjectName("GlassSlider")
+        self.border_b_brightness_slider.setAccessibleName("Hue B Brightness")
+        self.border_b_brightness_slider.setToolTip("Adjust Border Hue B brightness (30% to 100%)")
+        self.border_b_brightness_slider.setRange(30, 100)
+        self.border_b_brightness_slider.valueChanged.connect(self._on_customization_modified)
+        self.border_b_brightness_lbl = QLabel("100%")
+        self.border_b_brightness_lbl.setObjectName("CardSubtitle")
+        self.border_b_brightness_lbl.setMinimumWidth(36)
+        self.border_b_brightness_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        ba_lbl = QLabel("Hue A Level")
+        ba_lbl.setObjectName("FieldLabel")
+        color_grid.addWidget(ba_lbl, 1, 0)
+        ba_box = QHBoxLayout()
+        ba_box.addWidget(self.border_a_brightness_slider, 1)
+        ba_box.addWidget(self.border_a_brightness_lbl)
+        color_grid.addLayout(ba_box, 1, 1)
+
+        bb_lbl = QLabel("Hue B Level")
+        bb_lbl.setObjectName("FieldLabel")
+        color_grid.addWidget(bb_lbl, 1, 2)
+        bb_box = QHBoxLayout()
+        bb_box.addWidget(self.border_b_brightness_slider, 1)
+        bb_box.addWidget(self.border_b_brightness_lbl)
+        color_grid.addLayout(bb_box, 1, 3)
+
+        color_layout.addLayout(color_grid)
         layout.addWidget(color_card)
 
-        anim_card = QFrame()
-        anim_card.setObjectName("MaterialCard")
-        anim_grid = QGridLayout(anim_card)
-        anim_grid.setContentsMargins(18, 13, 18, 13)
-        anim_grid.setHorizontalSpacing(16)
-        anim_grid.setVerticalSpacing(10)
-        anim_grid.setColumnStretch(1, 1)
-        anim_grid.setColumnStretch(3, 1)
+        # Card 3 — Lyrics & Display (Stage style, typography scale, opacity, sync offset, HUD)
+        lyrics_card = QFrame()
+        lyrics_card.setObjectName("MaterialCard")
+        lyrics_layout = QVBoxLayout(lyrics_card)
+        lyrics_layout.setContentsMargins(18, 13, 18, 13)
+        lyrics_layout.setSpacing(10)
+
+        l_title = QLabel("Lyrics & Display")
+        l_title.setObjectName("CardTitle")
+        l_sub = QLabel("Choose the stage animation, lyric timing offset, and floating HUD")
+        l_sub.setObjectName("CardSubtitle")
+        l_sub.setWordWrap(True)
+        lyrics_layout.addWidget(l_title)
+        lyrics_layout.addWidget(l_sub)
+
+        lyrics_grid = QGridLayout()
+        lyrics_grid.setHorizontalSpacing(10)
+        lyrics_grid.setVerticalSpacing(10)
+        lyrics_grid.setColumnStretch(1, 1)
+        lyrics_grid.setColumnStretch(3, 1)
 
         self.anim_combo = self._make_combo(
-            [(opt.id, opt.name) for opt in ANIMATION_OPTIONS], "Lyric Animation", 156
+            [(opt.id, opt.name) for opt in ANIMATION_OPTIONS], "Lyric Animation", 96
         )
-        self.beat_vis_combo = self._make_combo(BEAT_VISUALIZER_MODES, "Beats Visualizer", 148)
-        self.beat_vis_combo.setToolTip(
-            "Add a beat-reactive equalizer or center pulse alongside Border Hue"
-        )
-        self.border_mode_combo = self._make_combo(BORDER_MODES, "Border Hue Style", 156)
-        self.speed_combo = self._make_combo(STARLIGHT_SPEEDS, "Starlight Speed", 148)
-        self.scale_combo = self._make_combo(FONT_SCALES, "Lyric Size", 156)
-        self.display_combo = self._make_combo([], "Target Display", 156)
-        self.display_combo.setToolTip("Select which display shows the Starlo overlay")
-        self.refresh_screens()
-        self.auto_fade_combo = self._make_combo(AUTO_FADE_OPTIONS, "Pause Fade", 148)
-        self.auto_fade_combo.setToolTip(
-            "Automatically fade out overlay lyrics when playback is paused"
-        )
+        self.scale_combo = self._make_combo(FONT_SCALES, "Lyric Size", 96)
 
-        for r, (l_txt, combo, r_txt, combo2) in enumerate((
-            ("Lyric Animation", self.anim_combo, "Beats Visualizer", self.beat_vis_combo),
-            ("Border Hue Style", self.border_mode_combo, "Starlight Speed", self.speed_combo),
-            ("Lyric Size", self.scale_combo, "Pause Fade", self.auto_fade_combo),
-        )):
-            lbl1 = QLabel(l_txt)
-            lbl1.setObjectName("FieldLabel")
-            lbl2 = QLabel(r_txt)
-            lbl2.setObjectName("FieldLabel")
-            anim_grid.addWidget(lbl1, r, 0)
-            anim_grid.addWidget(combo, r, 1)
-            anim_grid.addWidget(lbl2, r, 2)
-            anim_grid.addWidget(combo2, r, 3)
-
-        disp_lbl = QLabel("Display")
-        disp_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(disp_lbl, 3, 0)
-        anim_grid.addWidget(self.display_combo, 3, 1, 1, 3)
-
-        self.glow_slider = QSlider(Qt.Horizontal)
-        self.glow_slider.setObjectName("GlassSlider")
-        self.glow_slider.setAccessibleName("Glow Intensity")
-        self.glow_slider.setToolTip("Adjust Beat Glow border intensity (20% to 100%)")
-        self.glow_slider.setRange(20, 100)
-        self.glow_slider.valueChanged.connect(self._on_customization_modified)
-        self.glow_val_lbl = QLabel("85%")
-        self.glow_val_lbl.setObjectName("CardSubtitle")
-        self.glow_val_lbl.setMinimumWidth(36)
-        self.glow_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lbl_anim = QLabel("Lyric Animation")
+        lbl_anim.setObjectName("FieldLabel")
+        lbl_scale = QLabel("Lyric Size")
+        lbl_scale.setObjectName("FieldLabel")
+        lyrics_grid.addWidget(lbl_anim, 0, 0)
+        lyrics_grid.addWidget(self.anim_combo, 0, 1)
+        lyrics_grid.addWidget(lbl_scale, 0, 2)
+        lyrics_grid.addWidget(self.scale_combo, 0, 3)
 
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setObjectName("GlassSlider")
@@ -731,22 +856,6 @@ class LauncherWindow(QWidget):
         self.opacity_val_lbl.setMinimumWidth(36)
         self.opacity_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
-        g_lbl = QLabel("Glow Intensity")
-        g_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(g_lbl, 4, 0)
-        glow_box = QHBoxLayout()
-        glow_box.addWidget(self.glow_slider, 1)
-        glow_box.addWidget(self.glow_val_lbl)
-        anim_grid.addLayout(glow_box, 4, 1)
-
-        o_lbl = QLabel("Backdrop Opacity")
-        o_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(o_lbl, 4, 2)
-        op_box = QHBoxLayout()
-        op_box.addWidget(self.opacity_slider, 1)
-        op_box.addWidget(self.opacity_val_lbl)
-        anim_grid.addLayout(op_box, 4, 3)
-
         self.lyric_offset_slider = QSlider(Qt.Horizontal)
         self.lyric_offset_slider.setObjectName("GlassSlider")
         self.lyric_offset_slider.setAccessibleName("Lyric Sync Offset")
@@ -757,55 +866,28 @@ class LauncherWindow(QWidget):
         self.lyric_offset_slider.valueChanged.connect(self._on_customization_modified)
         self.lyric_offset_val_lbl = QLabel("+0.00s")
         self.lyric_offset_val_lbl.setObjectName("CardSubtitle")
-        self.lyric_offset_val_lbl.setMinimumWidth(48)
+        self.lyric_offset_val_lbl.setMinimumWidth(46)
         self.lyric_offset_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        o_lbl = QLabel("Backdrop Opacity")
+        o_lbl.setObjectName("FieldLabel")
+        lyrics_grid.addWidget(o_lbl, 1, 0)
+        op_box = QHBoxLayout()
+        op_box.addWidget(self.opacity_slider, 1)
+        op_box.addWidget(self.opacity_val_lbl)
+        lyrics_grid.addLayout(op_box, 1, 1)
 
         sync_lbl = QLabel("Lyric Sync")
         sync_lbl.setObjectName("FieldLabel")
-        anim_grid.addWidget(sync_lbl, 5, 0)
+        lyrics_grid.addWidget(sync_lbl, 1, 2)
         sync_box = QHBoxLayout()
         sync_box.addWidget(self.lyric_offset_slider, 1)
         sync_box.addWidget(self.lyric_offset_val_lbl)
-        anim_grid.addLayout(sync_box, 5, 1, 1, 3)
+        lyrics_grid.addLayout(sync_box, 1, 3)
 
-        toggles_row = QHBoxLayout()
-        toggles_row.setSpacing(18)
-
-        self.album_sync_check = QCheckBox("Match colors to album art")
-        self.album_sync_check.setObjectName("GlassCheck")
-        self.album_sync_check.setAccessibleName("Match colors to album art")
-        self.album_sync_check.setToolTip(
-            "Automatically adapt overlay glow and lyric colors from album artwork"
-        )
-        self.album_sync_check.setCursor(Qt.PointingHandCursor)
-        self.album_sync_check.toggled.connect(self._on_customization_modified)
-
-        self.show_album_card_check = QCheckBox("Show floating track card")
-        self.show_album_card_check.setObjectName("GlassCheck")
-        self.show_album_card_check.setAccessibleName("Show floating track card")
-        self.show_album_card_check.setToolTip(
-            "Display the floating album art and track title card on the overlay"
-        )
-        self.show_album_card_check.setCursor(Qt.PointingHandCursor)
-        self.show_album_card_check.toggled.connect(self._on_customization_modified)
-
-        self.show_progress_bar_check = QCheckBox("Show song progress bar")
-        self.show_progress_bar_check.setObjectName("GlassCheck")
-        self.show_progress_bar_check.setAccessibleName("Show song progress bar")
-        self.show_progress_bar_check.setToolTip(
-            "Display the animated song progress bar on the overlay and controller"
-        )
-        self.show_progress_bar_check.setCursor(Qt.PointingHandCursor)
-        self.show_progress_bar_check.toggled.connect(self._on_customization_modified)
-
-        toggles_row.addWidget(self.album_sync_check)
-        toggles_row.addWidget(self.show_album_card_check)
-        toggles_row.addWidget(self.show_progress_bar_check)
-        toggles_row.addStretch(1)
-        anim_grid.addLayout(toggles_row, 6, 0, 1, 4)
-
-        toggles_row2 = QHBoxLayout()
-        toggles_row2.setSpacing(18)
+        lyrics_toggles = QGridLayout()
+        lyrics_toggles.setHorizontalSpacing(14)
+        lyrics_toggles.setVerticalSpacing(8)
 
         self.show_lyrics_check = QCheckBox("Show lyrics")
         self.show_lyrics_check.setObjectName("GlassCheck")
@@ -816,6 +898,67 @@ class LauncherWindow(QWidget):
         self.show_lyrics_check.setCursor(Qt.PointingHandCursor)
         self.show_lyrics_check.toggled.connect(self._on_customization_modified)
 
+        self.show_album_card_check = QCheckBox("Floating track card")
+        self.show_album_card_check.setObjectName("GlassCheck")
+        self.show_album_card_check.setAccessibleName("Show floating track card")
+        self.show_album_card_check.setToolTip(
+            "Display the floating album art and track title card on the overlay"
+        )
+        self.show_album_card_check.setCursor(Qt.PointingHandCursor)
+        self.show_album_card_check.toggled.connect(self._on_customization_modified)
+
+        self.show_progress_bar_check = QCheckBox("Song progress bar")
+        self.show_progress_bar_check.setObjectName("GlassCheck")
+        self.show_progress_bar_check.setAccessibleName("Show song progress bar")
+        self.show_progress_bar_check.setToolTip(
+            "Display the animated song progress bar on the overlay and controller"
+        )
+        self.show_progress_bar_check.setCursor(Qt.PointingHandCursor)
+        self.show_progress_bar_check.toggled.connect(self._on_customization_modified)
+
+        lyrics_toggles.addWidget(self.show_lyrics_check, 0, 0)
+        lyrics_toggles.addWidget(self.show_album_card_check, 0, 1)
+        lyrics_toggles.addWidget(self.show_progress_bar_check, 1, 0)
+        lyrics_toggles.setColumnStretch(2, 1)
+        lyrics_grid.addLayout(lyrics_toggles, 2, 0, 1, 4)
+
+        lyrics_layout.addLayout(lyrics_grid)
+        layout.addWidget(lyrics_card)
+
+        # Card 4 — System & Playback (Monitor, pause fade, keep screen awake)
+        sys_card = QFrame()
+        sys_card.setObjectName("MaterialCard")
+        sys_layout = QVBoxLayout(sys_card)
+        sys_layout.setContentsMargins(18, 13, 18, 13)
+        sys_layout.setSpacing(10)
+
+        sys_title = QLabel("System & Playback")
+        sys_title.setObjectName("CardTitle")
+        sys_layout.addWidget(sys_title)
+
+        sys_grid = QGridLayout()
+        sys_grid.setHorizontalSpacing(14)
+        sys_grid.setVerticalSpacing(10)
+        sys_grid.setColumnStretch(1, 1)
+        sys_grid.setColumnStretch(3, 1)
+
+        self.display_combo = self._make_combo([], "Target Display", 96)
+        self.display_combo.setToolTip("Select which display shows the Starlo overlay")
+        self.refresh_screens()
+        self.auto_fade_combo = self._make_combo(AUTO_FADE_OPTIONS, "Pause Fade", 96)
+        self.auto_fade_combo.setToolTip(
+            "Automatically fade out overlay lyrics when playback is paused"
+        )
+
+        disp_lbl = QLabel("Display")
+        disp_lbl.setObjectName("FieldLabel")
+        fade_lbl = QLabel("Pause Fade")
+        fade_lbl.setObjectName("FieldLabel")
+        sys_grid.addWidget(disp_lbl, 0, 0)
+        sys_grid.addWidget(self.display_combo, 0, 1)
+        sys_grid.addWidget(fade_lbl, 0, 2)
+        sys_grid.addWidget(self.auto_fade_combo, 0, 3)
+
         self.keep_awake_check = QCheckBox("Keep screen awake while playing")
         self.keep_awake_check.setObjectName("GlassCheck")
         self.keep_awake_check.setAccessibleName("Keep screen awake while playing")
@@ -824,13 +967,10 @@ class LauncherWindow(QWidget):
         )
         self.keep_awake_check.setCursor(Qt.PointingHandCursor)
         self.keep_awake_check.toggled.connect(self._on_customization_modified)
+        sys_grid.addWidget(self.keep_awake_check, 1, 0, 1, 4)
 
-        toggles_row2.addWidget(self.show_lyrics_check)
-        toggles_row2.addWidget(self.keep_awake_check)
-        toggles_row2.addStretch(1)
-        anim_grid.addLayout(toggles_row2, 7, 0, 1, 4)
-
-        layout.addWidget(anim_card)
+        sys_layout.addLayout(sys_grid)
+        layout.addWidget(sys_card)
 
         self.customize_scroll = _CustomizeScrollArea(self._compute_customize_scroll_height())
         self.customize_scroll.setWidget(page)
@@ -842,6 +982,9 @@ class LauncherWindow(QWidget):
         combo.setAccessibleName(accessible_name)
         combo.setCursor(Qt.PointingHandCursor)
         combo.setMinimumWidth(min_width)
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(6)
+        combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         for item_id, label in items:
             combo.addItem(label, item_id)
         combo.currentIndexChanged.connect(self._on_customization_modified)
@@ -947,13 +1090,16 @@ class LauncherWindow(QWidget):
         self.delete_preset_btn.setEnabled(settings.theme_id in self._custom_presets)
 
         self.border_a_swatch.set_color_hex(settings.border_primary_hex)
+        self.border_a_swatch.set_brightness(settings.border_primary_brightness)
         self.border_b_swatch.set_color_hex(settings.border_secondary_hex)
+        self.border_b_swatch.set_brightness(settings.border_secondary_brightness)
         self.star_swatch.set_color_hex(settings.star_color_hex)
         self.line_swatch.set_color_hex(settings.line_color_hex)
 
         self._select_combo_data(self.anim_combo, settings.animation_id)
         self._select_combo_data(self.beat_vis_combo, settings.beat_visualizer_mode)
         self._select_combo_data(self.border_mode_combo, settings.border_mode)
+        self._select_combo_data(self.border_gradient_combo, settings.border_gradient_mode)
         self._select_combo_data(self.speed_combo, settings.starlight_speed)
         self._select_combo_data(self.scale_combo, settings.font_scale)
         self._select_combo_data(self.display_combo, settings.target_screen_index)
@@ -961,6 +1107,12 @@ class LauncherWindow(QWidget):
 
         self.glow_slider.setValue(settings.glow_intensity)
         self.glow_val_lbl.setText(f"{settings.glow_intensity}%")
+        self.border_thickness_slider.setValue(settings.border_thickness)
+        self.border_thickness_val_lbl.setText(f"{settings.border_thickness}%")
+        self.border_a_brightness_slider.setValue(settings.border_primary_brightness)
+        self.border_a_brightness_lbl.setText(f"{settings.border_primary_brightness}%")
+        self.border_b_brightness_slider.setValue(settings.border_secondary_brightness)
+        self.border_b_brightness_lbl.setText(f"{settings.border_secondary_brightness}%")
         self.opacity_slider.setValue(settings.background_opacity)
         self.opacity_val_lbl.setText(f"{settings.background_opacity}%")
         self.lyric_offset_slider.setValue(settings.lyric_offset_ms)
@@ -971,6 +1123,8 @@ class LauncherWindow(QWidget):
         self.show_progress_bar_check.setChecked(settings.show_progress_bar)
         self.show_lyrics_check.setChecked(settings.show_lyrics)
         self.keep_awake_check.setChecked(settings.keep_screen_awake)
+        self._sync_dual_hue_state(settings.border_gradient_mode)
+        self._apply_launcher_theme(settings.launcher_theme)
 
         self.now_playing_progress.set_theme_colors(
             settings.border_primary_hex,
@@ -1083,7 +1237,35 @@ class LauncherWindow(QWidget):
             show_progress_bar=self.show_progress_bar_check.isChecked(),
             show_lyrics=self.show_lyrics_check.isChecked(),
             keep_screen_awake=self.keep_awake_check.isChecked(),
+            border_thickness=self.border_thickness_slider.value(),
+            border_gradient_mode=self.border_gradient_combo.currentData() or "dual",
+            border_primary_brightness=self.border_a_brightness_slider.value(),
+            border_secondary_brightness=self.border_b_brightness_slider.value(),
+            launcher_theme=self._settings.launcher_theme if self._settings else "dark",
         )
+
+    def _apply_launcher_theme(self, theme: str) -> None:
+        normalized = "light" if theme == "light" else "dark"
+        self.shell.set_theme_mode(normalized)
+        self.setStyleSheet(get_launcher_stylesheet(normalized))
+        if hasattr(self, "theme_toggle_btn"):
+            self.theme_toggle_btn.setText("Dark" if normalized == "light" else "Light")
+            next_label = "Dark" if normalized == "light" else "Light"
+            self.theme_toggle_btn.setToolTip(f"Switch launcher to {next_label} glass")
+
+    def _on_toggle_launcher_theme(self) -> None:
+        current = self._settings.launcher_theme if self._settings else "dark"
+        next_theme = "light" if current != "light" else "dark"
+        self._settings.launcher_theme = next_theme
+        self._apply_launcher_theme(next_theme)
+        self._on_customization_modified()
+
+    def _sync_dual_hue_state(self, gradient_mode: str) -> None:
+        dual = gradient_mode != "single"
+        self.border_b_swatch.setEnabled(dual)
+        self.border_b_brightness_slider.setEnabled(dual)
+        if not dual:
+            self.border_b_swatch.setToolTip("Switch Hue Mode to Dual Hue to customize a second border color")
 
     def _apply_preset(self, preset_id: str) -> None:
         preset = THEME_BY_ID.get(preset_id)
@@ -1166,11 +1348,20 @@ class LauncherWindow(QWidget):
         if self._syncing_controls:
             return
         glow = self.glow_slider.value()
+        thickness = self.border_thickness_slider.value()
+        bright_a = self.border_a_brightness_slider.value()
+        bright_b = self.border_b_brightness_slider.value()
         opacity = self.opacity_slider.value()
         offset_ms = self.lyric_offset_slider.value()
         self.glow_val_lbl.setText(f"{glow}%")
+        self.border_thickness_val_lbl.setText(f"{thickness}%")
+        self.border_a_brightness_lbl.setText(f"{bright_a}%")
+        self.border_b_brightness_lbl.setText(f"{bright_b}%")
         self.opacity_val_lbl.setText(f"{opacity}%")
         self.lyric_offset_val_lbl.setText(_format_offset_ms(offset_ms))
+
+        self.border_a_swatch.set_brightness(bright_a)
+        self.border_b_swatch.set_brightness(bright_b)
 
         updated = self._collect_settings_from_controls(
             theme_id=self._settings.theme_id,
@@ -1179,6 +1370,7 @@ class LauncherWindow(QWidget):
             star_color_hex=self.star_swatch.color_hex(),
             line_color_hex=self.line_swatch.color_hex(),
         )
+        self._sync_dual_hue_state(updated.border_gradient_mode)
         self._settings = updated
         self.now_playing_progress.set_theme_colors(
             updated.border_primary_hex,

@@ -1325,7 +1325,11 @@ class ConstellationOverlay(QWidget):
 
         painter.fillRect(self.rect(), QColor(8, 10, 16, int(255 * bg_opacity)))
 
-        breathe = self._ambient_zoom(1.095, 0.08, 0.42)
+        breathe = self._ambient_zoom(
+            1.06 if not self._settings.show_lyrics else 1.095,
+            0.11 if not self._settings.show_lyrics else 0.08,
+            0.48 if not self._settings.show_lyrics else 0.42,
+        )
         art_pix = self._ensure_blurred_album_art(w, h)
         fading = (
             self._prev_blurred_art_pixmap is not None
@@ -1364,11 +1368,12 @@ class ConstellationOverlay(QWidget):
             painter.fillRect(self.rect(), fallback)
 
         # Cached dark moody scrim + vignette so floating typography stays crisp over bright album covers.
+        # In pure Motion Artwork mode (`show_lyrics=False`), lighten the center scrim so the breathing art shines.
         if self._settings.show_lyrics:
             painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
         else:
             painter.save()
-            painter.setOpacity(painter.opacity() * 0.55)
+            painter.setOpacity(painter.opacity() * 0.38)
             painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
             painter.restore()
 
