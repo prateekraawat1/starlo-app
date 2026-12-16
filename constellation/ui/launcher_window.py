@@ -160,6 +160,7 @@ class LauncherWindow(QWidget):
     prev_track_requested = Signal()
     play_pause_requested = Signal()
     next_track_requested = Signal()
+    seek_requested = Signal(int)
 
     def __init__(
         self,
@@ -333,6 +334,8 @@ class LauncherWindow(QWidget):
         np_layout.addLayout(now_playing_row)
 
         self.now_playing_progress = AnimatedProgressBar()
+        self.now_playing_progress.set_interactive(True)
+        self.now_playing_progress.seek_requested.connect(self.seek_requested.emit)
         self.now_playing_progress.hide()
         np_layout.addWidget(self.now_playing_progress)
 
@@ -801,6 +804,32 @@ class LauncherWindow(QWidget):
         toggles_row.addStretch(1)
         anim_grid.addLayout(toggles_row, 6, 0, 1, 4)
 
+        toggles_row2 = QHBoxLayout()
+        toggles_row2.setSpacing(18)
+
+        self.show_lyrics_check = QCheckBox("Show lyrics")
+        self.show_lyrics_check.setObjectName("GlassCheck")
+        self.show_lyrics_check.setAccessibleName("Show lyrics")
+        self.show_lyrics_check.setToolTip(
+            "Display synced lyrics on the overlay (uncheck for pure ambient Beat Glow)"
+        )
+        self.show_lyrics_check.setCursor(Qt.PointingHandCursor)
+        self.show_lyrics_check.toggled.connect(self._on_customization_modified)
+
+        self.keep_awake_check = QCheckBox("Keep screen awake while playing")
+        self.keep_awake_check.setObjectName("GlassCheck")
+        self.keep_awake_check.setAccessibleName("Keep screen awake while playing")
+        self.keep_awake_check.setToolTip(
+            "Prevent display sleep while Starlo overlay is running and music is playing"
+        )
+        self.keep_awake_check.setCursor(Qt.PointingHandCursor)
+        self.keep_awake_check.toggled.connect(self._on_customization_modified)
+
+        toggles_row2.addWidget(self.show_lyrics_check)
+        toggles_row2.addWidget(self.keep_awake_check)
+        toggles_row2.addStretch(1)
+        anim_grid.addLayout(toggles_row2, 7, 0, 1, 4)
+
         layout.addWidget(anim_card)
 
         self.customize_scroll = _CustomizeScrollArea(self._compute_customize_scroll_height())
@@ -940,6 +969,8 @@ class LauncherWindow(QWidget):
         self.album_sync_check.setChecked(settings.album_sync_colors)
         self.show_album_card_check.setChecked(settings.show_album_card)
         self.show_progress_bar_check.setChecked(settings.show_progress_bar)
+        self.show_lyrics_check.setChecked(settings.show_lyrics)
+        self.keep_awake_check.setChecked(settings.keep_screen_awake)
 
         self.now_playing_progress.set_theme_colors(
             settings.border_primary_hex,
@@ -1050,6 +1081,8 @@ class LauncherWindow(QWidget):
             lyric_offset_ms=self.lyric_offset_slider.value(),
             show_album_card=self.show_album_card_check.isChecked(),
             show_progress_bar=self.show_progress_bar_check.isChecked(),
+            show_lyrics=self.show_lyrics_check.isChecked(),
+            keep_screen_awake=self.keep_awake_check.isChecked(),
         )
 
     def _apply_preset(self, preset_id: str) -> None:

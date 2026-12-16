@@ -547,6 +547,11 @@ class ConstellationOverlay(QWidget):
 
         self._draw_beat_layers(painter, w, h)
 
+        if not self._settings.show_lyrics:
+            if self._bottom_dock_clearance_px == 0:
+                self._draw_album_info_card(painter, w, h)
+            return
+
         self._draw_constellation_fade_out(painter)
 
         if not self._line or not self._line.words:
@@ -1017,6 +1022,11 @@ class ConstellationOverlay(QWidget):
 
         self._draw_beat_layers(painter, w, h)
 
+        if not self._settings.show_lyrics:
+            if self._bottom_dock_clearance_px == 0:
+                self._draw_album_info_card(painter, w, h)
+            return
+
         if self._line and self._line.words:
             self._draw_kinetic_line(
                 painter,
@@ -1354,9 +1364,20 @@ class ConstellationOverlay(QWidget):
             painter.fillRect(self.rect(), fallback)
 
         # Cached dark moody scrim + vignette so floating typography stays crisp over bright album covers.
-        painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
+        if self._settings.show_lyrics:
+            painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
+        else:
+            painter.save()
+            painter.setOpacity(painter.opacity() * 0.55)
+            painter.drawPixmap(0, 0, self._ensure_vignette_pixmap(w, h, bg_opacity))
+            painter.restore()
 
         self._draw_beat_layers(painter, w, h)
+
+        if not self._settings.show_lyrics:
+            if self._bottom_dock_clearance_px == 0:
+                self._draw_album_info_card(painter, w, h)
+            return
 
         if self._prev_line is not None and self._prev_line is not self._line:
             handoff_ms = (
@@ -1614,6 +1635,9 @@ class ConstellationOverlay(QWidget):
         header_top = max(36.0, h * 0.065)
         lyrics_min_y = self._draw_karaoke_header(painter, col_left, header_top, col_w)
 
+        if not self._settings.show_lyrics:
+            return
+
         lines_source = self._all_lines if self._all_lines else ([self._line] if self._line else [])
         if not lines_source:
             if self._is_instrumental:
@@ -1734,6 +1758,9 @@ class ConstellationOverlay(QWidget):
         w, h = self.width(), self.height()
         # Keep the center of the screen completely clear; only draw perimeter Beat Glow.
         self._draw_beat_layers(painter, w, h)
+
+        if not self._settings.show_lyrics:
+            return
 
         if not self._line or not self._line.words:
             if self._is_instrumental and not self._all_lines:

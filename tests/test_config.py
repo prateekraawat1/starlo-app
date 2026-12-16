@@ -76,10 +76,16 @@ class TestAppearanceSettings:
         assert settings.starlight_speed == defaults.starlight_speed
         assert settings.font_scale == defaults.font_scale
         assert settings.show_progress_bar is True
+        assert settings.show_lyrics is True
+        assert settings.keep_screen_awake is False
 
-    def test_from_dict_preserves_show_progress_bar_false(self):
-        settings = AppearanceSettings.from_dict({"show_progress_bar": False})
+    def test_from_dict_preserves_phase1_toggles(self):
+        settings = AppearanceSettings.from_dict(
+            {"show_progress_bar": False, "show_lyrics": False, "keep_screen_awake": True}
+        )
         assert settings.show_progress_bar is False
+        assert settings.show_lyrics is False
+        assert settings.keep_screen_awake is True
 
     def test_from_dict_clamps_numeric_bounds(self):
         low = AppearanceSettings.from_dict({"glow_intensity": -5, "background_opacity": 0})

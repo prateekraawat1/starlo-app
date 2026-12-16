@@ -4,6 +4,8 @@ global hotkeys, adaptive album palette, system tray, launcher, and fullscreen ov
 """
 from __future__ import annotations
 
+import ctypes
+import sys
 import time
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -37,6 +39,8 @@ from constellation.ui.themes import ANIMATION_OPTIONS, build_app_icon
 
 _PAUSE_FADE_RAMP_SEC = 1.5
 _PAUSE_MIN_FADE = 0.15
+_ES_CONTINUOUS = 0x80000000
+_ES_DISPLAY_REQUIRED = 0x00000002
 
 
 class AppController(QObject):
@@ -89,10 +93,17 @@ class AppController(QObject):
         self._launcher.next_track_requested.connect(
             lambda: self._on_playback_action("next")
         )
+        self._launcher.seek_requested.connect(self._on_seek_requested)
 
         self._overlay: Optional[ConstellationOverlay] = None
         self._control_pill: Optional[OverlayControlPill] = None
         self._playback_center: Optional[PlaybackControlCenter] = None
+        self._screen_awake_active: bool = False
+        self._pending_volume_value: Optional[int] = None
+        self._volume_debounce_timer = QTimer(self)
+        self._volume_debounce_timer.setSingleShot(True)
+        self._volume_debounce_timer.setInterval(130)
+        self._volume_debounce_timer.timeout.connect(self._flush_pending_volume)
 
         self._tick_timer = QTimer(self)
         self._tick_timer.setTimerType(Qt.PreciseTimer)
@@ -310,8 +321,10 @@ class AppController(QObject):
         if self._playback_center is not None:
             self._playback_center.set_current_animation(settings.animation_id)
             self._playback_center.set_target_screen(settings.target_screen_index)
+            self._playback_center.set_show_lyrics(settings.show_lyrics)
             self._sync_playback_center_visibility()
         self._sync_controller_themes()
+        self._sync_keep_screen_awake()
 
     def launch_overlay(
         self, creds: SpotifyCredentials, settings: AppearanceSettings
@@ -380,9 +393,15 @@ class AppController(QObject):
             self._playback_center = PlaybackControlCenter(
                 on_playback_action=self._on_playback_action,
                 current_animation_id=settings.animation_id,
+                on_seek=self._on_seek_requested,
+                on_skip_delta=self._on_skip_delta_requested,
+                on_volume_changed=self._on_volume_changed,
+                on_toggle_lyrics=self._on_toggle_lyrics,
+                show_lyrics=settings.show_lyrics,
             )
         self._playback_center.set_current_animation(settings.animation_id)
         self._playback_center.set_target_screen(settings.target_screen_index)
+        self._playback_center.set_show_lyrics(settings.show_lyrics)
         self._playback_center.set_playback_info(
             self._playback_state.track_name if self._playback_state is not None else None,
             self._playback_state.artist_name if self._playback_state is not None else None,
@@ -400,8 +419,14 @@ class AppController(QObject):
                 self._playback_state.duration_ms,
                 self._playback_state.is_playing,
             )
+            self._playback_center.set_volume_state(
+                self._playback_state.volume_percent,
+                self._playback_state.supports_volume,
+                self._playback_state.device_type,
+            )
         self._sync_controller_themes()
         self._sync_playback_center_visibility()
+        self._sync_keep_screen_awake()
         self._launcher.set_overlay_running(True)
 
         self._start_polling()
@@ -423,6 +448,7 @@ class AppController(QObject):
             self._playback_center.hide()
         if self._overlay is not None:
             self._overlay.hide()
+        self._sync_keep_screen_awake()
         self._launcher.set_overlay_running(False)
         self._sync_tray_label()
 
@@ -516,7 +542,9 @@ class AppController(QObject):
                 self._overlay.set_state(None, 0)
             if self._playback_center is not None:
                 self._playback_center.set_playback_progress(0, 0, False)
+                self._playback_center.set_volume_state(None, False, "")
             self._sync_overlay_dock_clearance()
+            self._sync_keep_screen_awake()
             self._launcher.set_playback_progress(0, 0, False, show_controls=False)
             return
 
@@ -562,9 +590,120 @@ class AppController(QObject):
         if self._playback_center is not None:
             prev_h = self._playback_center.height()
             self._playback_center.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
+            self._playback_center.set_volume_state(
+                state.volume_percent,
+                state.supports_volume,
+                state.device_type,
+            )
             if self._playback_center.height() != prev_h:
                 self._sync_overlay_dock_clearance()
+        self._sync_keep_screen_awake()
         self._launcher.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
+
+    def _sync_keep_screen_awake(self) -> None:
+        should_keep = bool(
+            self._overlay is not None
+            and self._overlay.isVisible()
+            and self._settings.keep_screen_awake
+            and self._playback_state is not None
+            and self._playback_state.is_playing
+        )
+        if should_keep == self._screen_awake_active:
+            return
+        self._screen_awake_active = should_keep
+        if sys.platform == "win32":
+            try:
+                windll = getattr(ctypes, "windll", None)
+                kernel32 = getattr(windll, "kernel32", None) if windll is not None else None
+                if kernel32 is not None:
+                    flags = (
+                        (_ES_CONTINUOUS | _ES_DISPLAY_REQUIRED)
+                        if should_keep
+                        else _ES_CONTINUOUS
+                    )
+                    kernel32.SetThreadExecutionState(flags)
+            except Exception:
+                pass
+
+    def _on_toggle_lyrics(self, show_lyrics: bool) -> None:
+        updated = AppearanceSettings.from_dict(
+            {**self._settings.to_dict(), "show_lyrics": bool(show_lyrics)}
+        )
+        self.apply_settings(updated)
+        self._launcher.apply_external_settings(updated)
+
+    def _on_skip_delta_requested(self, delta_ms: int) -> None:
+        state = self._playback_state
+        if state is None:
+            return
+        cur_ms = (
+            int(round(self._smooth_progress_ms))
+            if self._smooth_progress_ms is not None
+            else SpotifyClient.estimated_progress_ms(state)
+        )
+        target_ms = cur_ms + int(delta_ms)
+        if state.duration_ms > 0:
+            target_ms = max(0, min(state.duration_ms, target_ms))
+        else:
+            target_ms = max(0, target_ms)
+        self._on_seek_requested(target_ms)
+
+    def _on_seek_requested(self, position_ms: int) -> None:
+        state = self._playback_state
+        if state is None:
+            return
+        target_ms = max(0, int(position_ms))
+        if state.duration_ms > 0:
+            target_ms = min(state.duration_ms, target_ms)
+        now = time.monotonic()
+        state.progress_ms = target_ms
+        state.fetched_at = now
+        self._smooth_progress_ms = float(target_ms)
+        self._last_tick_mono = now
+        self._last_render_key = None
+        if self._overlay is not None:
+            lyric_ms = max(0, target_ms + self._settings.lyric_offset_ms)
+            self._overlay.set_playback_meta(state.duration_ms, state.is_playing, target_ms)
+            self._overlay.set_state(current_line(self._lines, lyric_ms), lyric_ms)
+        if self._playback_center is not None:
+            self._playback_center.set_playback_progress(target_ms, state.duration_ms, state.is_playing)
+        self._launcher.set_playback_progress(target_ms, state.duration_ms, state.is_playing)
+        self._dispatch_playback_worker("seek", value=target_ms, lock_controls=False)
+
+    def _on_volume_changed(self, volume_percent: int) -> None:
+        clamped = max(0, min(100, int(volume_percent)))
+        if self._playback_state is not None:
+            self._playback_state.volume_percent = clamped
+        self._pending_volume_value = clamped
+        self._volume_debounce_timer.start()
+
+    def _flush_pending_volume(self) -> None:
+        if self._pending_volume_value is None:
+            return
+        val = self._pending_volume_value
+        self._pending_volume_value = None
+        self._dispatch_playback_worker("volume", value=val, lock_controls=False)
+
+    def _dispatch_playback_worker(
+        self,
+        action: PlaybackAction,
+        value: Optional[int] = None,
+        lock_controls: bool = True,
+    ) -> None:
+        worker = PlaybackCommandWorker(
+            self._creds,
+            str(self._store.cache_path),
+            action,
+            value=value,
+        )
+        self._playback_command_workers.append(worker)
+        worker.command_finished.connect(self._on_playback_command_finished)
+        worker.finished.connect(
+            lambda w=worker: self._on_playback_command_thread_finished(w)
+        )
+        if lock_controls and self._playback_center is not None:
+            self._playback_center.set_playback_controls_busy(True)
+        worker.start()
 
     def _request_immediate_poll(self) -> None:
         if self._poll_worker is not None and self._poll_worker.isRunning():
@@ -577,19 +716,7 @@ class AppController(QObject):
     def _on_playback_action(self, action: PlaybackAction) -> None:
         if any(worker.isRunning() for worker in self._playback_command_workers):
             return
-        worker = PlaybackCommandWorker(
-            self._creds,
-            str(self._store.cache_path),
-            action,
-        )
-        self._playback_command_workers.append(worker)
-        worker.command_finished.connect(self._on_playback_command_finished)
-        worker.finished.connect(
-            lambda w=worker: self._on_playback_command_thread_finished(w)
-        )
-        if self._playback_center is not None:
-            self._playback_center.set_playback_controls_busy(True)
-        worker.start()
+        self._dispatch_playback_worker(action, lock_controls=True)
 
     def _on_playback_command_finished(
         self, action: str, succeeded: bool, message: str
@@ -621,6 +748,7 @@ class AppController(QObject):
                     )
                     self._playback_center.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
                 self._sync_overlay_dock_clearance()
+                self._sync_keep_screen_awake()
                 self._launcher.set_playback_progress(cur_ms, state.duration_ms, state.is_playing)
             QTimer.singleShot(260, self._request_immediate_poll)
 
@@ -718,6 +846,7 @@ class AppController(QObject):
 
     def shutdown(self) -> None:
         self._hotkeys.uninstall(self._app)
+        self._volume_debounce_timer.stop()
         self.stop_overlay()
         for worker in tuple(self._playback_command_workers):
             if worker.isRunning():

@@ -246,3 +246,67 @@ def test_controller_unshifted_progress_and_playback_action_wiring(
     ctrl._on_quick_animation_selected("constellation")
     assert ctrl._overlay._bottom_dock_clearance_px == 0
     ctrl.shutdown()
+
+
+def test_controller_seek_skip_lyrics_toggle_and_keep_awake(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctrl = _make_controller(qapp, tmp_path, monkeypatch)
+    dispatched = []
+    monkeypatch.setattr(
+        ctrl,
+        "_dispatch_playback_worker",
+        lambda action, value=None, lock_controls=True: dispatched.append((action, value)),
+    )
+    exec_calls = []
+    if hasattr(ctypes := __import__("ctypes"), "windll"):
+        monkeypatch.setattr(
+            ctypes.windll.kernel32,
+            "SetThreadExecutionState",
+            lambda flags: exec_calls.append(flags) or 1,
+        )
+
+    ctrl.launch_overlay(
+        SpotifyCredentials("cid_123456", "sec_123456", remember_credentials=False),
+        AppearanceSettings(animation_id="kinetic_stack", keep_screen_awake=True, auto_fade_paused_sec=0),
+    )
+    ctrl._on_playback_updated(
+        PlaybackState(
+            track_id="t5",
+            track_name="Awake",
+            artist_name="Artist",
+            duration_ms=100000,
+            progress_ms=92000,
+            is_playing=True,
+            fetched_at=time.monotonic(),
+            volume_percent=55,
+            supports_volume=True,
+            device_type="Computer",
+        )
+    )
+    assert ctrl._screen_awake_active is True
+    assert ctrl._playback_center._volume_percent == 55
+
+    # +15s clamps cleanly at track duration.
+    ctrl._on_skip_delta_requested(15000)
+    assert dispatched[-1] == ("seek", 100000)
+    assert ctrl._overlay._track_progress_ms == 100000
+
+    # -15s rewinds cleanly.
+    ctrl._on_skip_delta_requested(-15000)
+    assert dispatched[-1] == ("seek", 85000)
+
+    # Toggle lyrics syncs settings & overlay.
+    ctrl._on_toggle_lyrics(False)
+    assert ctrl._settings.show_lyrics is False
+    assert ctrl._launcher._settings.show_lyrics is False
+
+    # Volume change flushes through debounced worker.
+    ctrl._on_volume_changed(80)
+    ctrl._flush_pending_volume()
+    assert dispatched[-1] == ("volume", 80)
+
+    ctrl.shutdown()
+    assert ctrl._screen_awake_active is False
+    if exec_calls:
+        assert exec_calls[-1] == 0x80000000
