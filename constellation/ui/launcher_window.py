@@ -671,6 +671,16 @@ class LauncherWindow(QWidget):
         thick_box.addWidget(self.border_thickness_val_lbl)
         shape_grid.addLayout(thick_box, 2, 3)
 
+        self.audio_beat_check = QCheckBox("Live system audio beat sync")
+        self.audio_beat_check.setObjectName("GlassCheck")
+        self.audio_beat_check.setAccessibleName("Live system audio beat sync")
+        self.audio_beat_check.setToolTip(
+            "React in real time to system playback audio frequencies (automatically falls back to lyric cadence when muted)"
+        )
+        self.audio_beat_check.setCursor(Qt.PointingHandCursor)
+        self.audio_beat_check.toggled.connect(self._on_customization_modified)
+        shape_grid.addWidget(self.audio_beat_check, 3, 0, 1, 4)
+
         shape_layout.addLayout(shape_grid)
         layout.addWidget(shape_card)
 
@@ -1166,6 +1176,7 @@ class LauncherWindow(QWidget):
         self.show_progress_bar_check.setChecked(settings.show_progress_bar)
         self.show_lyrics_check.setChecked(settings.show_lyrics)
         self.keep_awake_check.setChecked(settings.keep_screen_awake)
+        self.audio_beat_check.setChecked(settings.audio_reactive_beat)
         self._sync_dual_hue_state(settings.border_gradient_mode)
         self._apply_launcher_theme(settings.launcher_theme)
 
@@ -1286,6 +1297,7 @@ class LauncherWindow(QWidget):
             border_secondary_brightness=self.border_b_brightness_slider.value(),
             launcher_theme=self._settings.launcher_theme if self._settings else "dark",
             playback_source=self.playback_source_combo.currentData() or "auto",
+            audio_reactive_beat=self.audio_beat_check.isChecked(),
         )
 
     def _apply_launcher_theme(self, theme: str) -> None:

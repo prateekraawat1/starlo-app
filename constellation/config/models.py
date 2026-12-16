@@ -179,6 +179,7 @@ class AppearanceSettings:
     border_secondary_brightness: int = 100 # 30..100
     launcher_theme: str = "dark"           # "dark" | "light"
     playback_source: str = "auto"          # "auto" | "smtc" | "spotify_api"
+    audio_reactive_beat: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -244,5 +245,8 @@ class AppearanceSettings:
                 data.get("playback_source"),
                 VALID_PLAYBACK_SOURCES,
                 defaults.playback_source,
+            ),
+            audio_reactive_beat=bool(
+                data.get("audio_reactive_beat", defaults.audio_reactive_beat)
             ),
         )

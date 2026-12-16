@@ -4,3 +4,5 @@ requests>=2.31
 keyring>=25; sys_platform == "darwin"
 winrt-Windows.Media.Control>=4.0; sys_platform == "win32"
 winrt-Windows.Storage.Streams>=4.0; sys_platform == "win32"
+pyaudiowpatch>=0.2.12; sys_platform == "win32"
+numpy>=1.24; sys_platform == "win32"

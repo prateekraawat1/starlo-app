@@ -225,8 +225,23 @@ class ConstellationOverlay(QWidget):
         eff = self._effective_settings()
         self._beat_glow.set_appearance(eff)
         self._beat_visualizer.set_appearance(eff)
+        if not settings.audio_reactive_beat:
+            self._beat_glow.set_audio_levels(0.0, 0.0, False)
+            self._beat_visualizer.set_audio_levels(0.0, (), False)
         self._sync_cached_theme()
         self.update()
+
+    def set_audio_levels(
+        self,
+        bass: float,
+        beat_pulse: float,
+        bands: tuple[float, ...],
+        active: bool,
+    ) -> None:
+        """Supply live WASAPI audio beat energy & FFT bands to overlay visualizers."""
+        use_audio = bool(active) and self._settings.audio_reactive_beat
+        self._beat_glow.set_audio_levels(bass, beat_pulse, use_audio)
+        self._beat_visualizer.set_audio_levels(beat_pulse, bands, use_audio)
 
     def set_lines(self, lines: List[Line]) -> None:
         """Provide the full synced track lines for multi-line modes and tempo estimation."""
@@ -275,8 +290,23 @@ class ConstellationOverlay(QWidget):
         eff = self._effective_settings()
         self._beat_glow.set_appearance(eff)
         self._beat_visualizer.set_appearance(eff)
+        if not eff.audio_reactive_beat:
+            self._beat_glow.set_audio_levels(0.0, 0.0, False)
+            self._beat_visualizer.set_audio_levels(0.0, (), False)
         self._sync_cached_theme()
         self.update()
+
+    def set_audio_levels(
+        self,
+        bass: float,
+        beat_pulse: float,
+        bands: tuple[float, ...],
+        active: bool,
+    ) -> None:
+        """Supply live WASAPI audio beat energy & FFT bands to overlay visualizers."""
+        use_audio = bool(active) and self._settings.audio_reactive_beat
+        self._beat_glow.set_audio_levels(bass, beat_pulse, use_audio)
+        self._beat_visualizer.set_audio_levels(beat_pulse, bands, use_audio)
 
     def set_idle_fade(self, factor: float) -> None:
         """Set overall overlay opacity multiplier clamped to [0.0, 1.0]."""

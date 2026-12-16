@@ -21,6 +21,10 @@ from constellation.config.models import (
     SpotifyCredentials,
 )
 from constellation.config.store import ConfigStore
+from constellation.services.audio_beat_service import (
+    AudioBeatWorker,
+    is_audio_loopback_supported,
+)
 from constellation.services.hotkeys import GlobalHotkeyManager
 from constellation.services.lyrics_service import Line, LyricsService, current_line
 from constellation.services.smtc_service import (
@@ -75,6 +79,10 @@ class AppController(QObject):
         self._poll_worker: Optional[PlaybackSyncWorker | SmtcSyncWorker] = None
         self._retiring_workers: List[PlaybackSyncWorker | SmtcSyncWorker] = []
         self._playback_command_workers: List[PlaybackCommandWorker | SmtcCommandWorker] = []
+        self._audio_worker: Optional[AudioBeatWorker] = None
+        self._retiring_audio_workers: List[AudioBeatWorker] = []
+        self._audio_beat_active: bool = False
+        self._audio_render_dirty: bool = False
         self._last_render_key: Optional[Tuple[Optional[int], int, float]] = None
 
         self._launcher = LauncherWindow(
@@ -331,6 +339,7 @@ class AppController(QObject):
             self._sync_playback_center_visibility()
         self._sync_controller_themes()
         self._sync_keep_screen_awake()
+        self._sync_audio_worker()
         if (
             self._poll_worker is not None
             and self._effective_playback_source() != prev_source
@@ -441,12 +450,14 @@ class AppController(QObject):
         self._launcher.set_overlay_running(True)
 
         self._start_polling()
+        self._sync_audio_worker()
         if not self._tick_timer.isActive():
             self._tick_timer.start(16)
         self._sync_tray_label()
 
     def stop_overlay(self) -> None:
         self._tick_timer.stop()
+        self._stop_audio_worker()
         self._stop_polling()
         self._last_render_key = None
         self._paused_since = None
@@ -513,6 +524,69 @@ class AppController(QObject):
                         w.deleteLater(),
                     )
                 )
+
+    def _sync_audio_worker(self) -> None:
+        overlay_running = self._overlay is not None and self._overlay.isVisible()
+        should_run = (
+            overlay_running
+            and self._settings.audio_reactive_beat
+            and is_audio_loopback_supported()
+        )
+        if should_run:
+            if self._audio_worker is None or not self._audio_worker.isRunning():
+                self._start_audio_worker()
+        else:
+            self._stop_audio_worker()
+
+    def _start_audio_worker(self) -> None:
+        self._stop_audio_worker()
+        worker = AudioBeatWorker(target_fps=35)
+        worker.levels_updated.connect(self._on_audio_levels_updated)
+        worker.audio_active_changed.connect(self._on_audio_active_changed)
+        worker.start()
+        self._audio_worker = worker
+
+    def _stop_audio_worker(self) -> None:
+        self._audio_beat_active = False
+        self._audio_render_dirty = False
+        if self._overlay is not None:
+            self._overlay.set_audio_levels(0.0, 0.0, (), False)
+        worker = self._audio_worker
+        if worker is not None:
+            self._audio_worker = None
+            worker.stop()
+            if worker.wait(1500):
+                worker.deleteLater()
+            else:
+                self._retiring_audio_workers.append(worker)
+                worker.finished.connect(
+                    lambda w=worker: (
+                        self._retiring_audio_workers.remove(w)
+                        if w in self._retiring_audio_workers
+                        else None,
+                        w.deleteLater(),
+                    )
+                )
+
+    def _on_audio_active_changed(self, active: bool) -> None:
+        self._audio_beat_active = bool(active)
+        if not active and self._overlay is not None:
+            self._overlay.set_audio_levels(0.0, 0.0, (), False)
+
+    def _on_audio_levels_updated(
+        self,
+        bass: float,
+        _mid: float,
+        _treble: float,
+        beat_pulse: float,
+        bands: object,
+    ) -> None:
+        if self._overlay is None or not self._settings.audio_reactive_beat:
+            return
+        band_tuple = tuple(bands) if isinstance(bands, (list, tuple)) else ()
+        self._overlay.set_audio_levels(bass, beat_pulse, band_tuple, self._audio_beat_active)
+        if self._audio_beat_active:
+            self._audio_render_dirty = True
 
     def _sync_overlay_dock_clearance(self) -> None:
         if self._overlay is None:
@@ -865,8 +939,13 @@ class AppController(QObject):
         progress_ms = max(0, raw_progress_ms + self._settings.lyric_offset_ms)
         line = current_line(self._lines, progress_ms)
         render_key = (id(line) if line is not None else None, progress_ms, self._idle_fade)
-        if not state.is_playing and render_key == self._last_render_key:
+        if (
+            not state.is_playing
+            and not self._audio_render_dirty
+            and render_key == self._last_render_key
+        ):
             return
+        self._audio_render_dirty = False
         self._last_render_key = render_key
         self._overlay.set_playback_meta(state.duration_ms, state.is_playing, raw_progress_ms)
         self._overlay.set_state(line, progress_ms)
